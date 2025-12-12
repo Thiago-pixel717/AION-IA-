@@ -1,0 +1,153 @@
+diff --git a/supabase/functions/smart-chat/index.ts b/supabase/functions/smart-chat/index.ts
+--- a/supabase/functions/smart-chat/index.ts
++++ b/supabase/functions/smart-chat/index.ts
+@@
+ async function logDecision(payload: Record<string, any>) {
+   try {
+     await supabase.from("ia_logs").insert([{ ...payload, created_at: new Date().toISOString() }]);
+   } catch (_) {
+     // ignore
+   }
+ }
++
++// Novo: logger com esquema mais rico pedido pela TASK
++// Tabela ia_logs (proposta):
++//   id uuid pk, created_at timestamptz default now(),
++//   question_preview text,
++//   provider text,
++//   providers_tried text[],
++//   rag_used boolean,
++//   rag_sufficient boolean,
++//   websearch_needed boolean,
++//   websearch_used boolean,
++//   scores numeric[],
++//   latency_ms int
++async function logIaDecision(payload: {
++  question_preview?: string;
++  provider?: string | null;
++  providers_tried?: string[] | null;
++  rag_used?: boolean;
++  rag_sufficient?: boolean;
++  websearch_needed?: boolean;
++  websearch_used?: boolean;
++  scores?: number[];
++  latency_ms?: number;
++}) {
++  try {
++    await supabase.from('ia_logs').insert([{ ...payload }]);
++  } catch (_) {
++    // best-effort
++  }
++}
+@@
+ serve(async (req: Request) => {
+   if (req.method === "OPTIONS") {
+     return new Response(null, { headers: corsHeaders });
+   }
+ 
+   try {
++    const startMs = Date.now();
+     const { messages, specialization = "general" } = await req.json();
+@@
+-    // RAG + web search snippets
++    // RAG + web search snippets
+     let ragUsed = false;
+     let webSearchUsed = false;
+     let similarityBest: number | null = null;
+     let ragDocs: RagDoc[] = [];
++    let ragSufficient = false;
++    let ragScores: number[] = [];
+@@
+-        if (ragDocs.length) {
++        if (ragDocs.length) {
+           ragUsed = true;
+           similarityBest = Math.max(...ragDocs.map((d) => d.similarity || 0));
++          ragScores = ragDocs.map((d) => d.similarity || 0);
++          ragSufficient = (similarityBest ?? 0) >= RAG_THRESHOLD_GOOD;
+         }
+       } catch (_) {}
+     }
++
++    // Log parcial após RAG
++    await logIaDecision({
++      question_preview: (messages?.filter((m: any)=>m.role==='user').pop()?.content || '').slice(0,120),
++      rag_used: ragUsed,
++      rag_sufficient: ragSufficient,
++      websearch_needed: searchAnalysis.needed,
++      websearch_used: false,
++      scores: ragScores,
++      latency_ms: Date.now() - startMs,
++    });
+@@
+-    if (searchAnalysis.needed && (!ragDocs.length || (similarityBest ?? 0) < RAG_THRESHOLD_OK)) {
++    if (searchAnalysis.needed && (!ragDocs.length || (similarityBest ?? 0) < RAG_THRESHOLD_OK)) {
+       webSnippet = await fetchWebSearchSnippet(lastUserMessage, specialization === "imobiliario" ? "imoveis" : "general");
+       if (webSnippet) webSearchUsed = true;
+     }
++
++    // Log parcial após fallback web-search (quando aplicado)
++    if (webSearchUsed) {
++      await logIaDecision({
++        question_preview: (messages?.filter((m: any)=>m.role==='user').pop()?.content || '').slice(0,120),
++        rag_used: ragUsed,
++        rag_sufficient: ragSufficient,
++        websearch_needed: searchAnalysis.needed,
++        websearch_used: true,
++        scores: ragScores,
++        latency_ms: Date.now() - startMs,
++      });
++    }
+@@
+-    let providerUsed = "";
++    let providerUsed = "";
+     let response: Response | null = null;
+     let attempt = 0;
+     const providers = PROVIDER_ORDER.length ? PROVIDER_ORDER : ["gemini"];
+     const adapters: Record<string, (msgs: any[], timeout: number) => Promise<Response>> = {
+       openai: callOpenAI,
+       claude: callClaude,
+       gemini: callGemini,
+     };
+-    const providersTried: string[] = [];
++    const providersTried: string[] = [];
+@@
+     if (!response || !response.ok) {
+@@
+     }
+ 
+-    // Determina se houve fallback (attempt_count > 1 indica que tentou outro provedor)
++    // Determina se houve fallback (attempt_count > 1 indica que tentou outro provedor)
+     const fallbackOccurred = attempt > 1 || (providersTried.length > 0 && providersTried[0] !== providerUsed);
+ 
+-    // Logs best-effort (fallback pode ser inferido via attempt_count > 1)
+-    logDecision({
+-      specialization,
+-      provider: providerUsed,
+-      rag_used: ragUsed,
+-      web_search_used: webSearchUsed,
+-      similarity_best: similarityBest,
+-      search_needed: searchAnalysis.needed,
+-      attempt_count: attempt,
+-    });
++    // Log final consolidado
++    await logIaDecision({
++      question_preview: lastUserMessage.slice(0,120),
++      provider: providerUsed,
++      providers_tried: providersTried,
++      rag_used: ragUsed,
++      rag_sufficient: ragSufficient,
++      websearch_needed: searchAnalysis.needed,
++      websearch_used: webSearchUsed,
++      scores: ragScores,
++      latency_ms: Date.now() - startMs,
++    });
+@@
+     const responseHeaders = {
+       ...corsHeaders,
+       "Content-Type": "text/event-stream",
+       "X-Search-Needed": searchAnalysis.needed.toString(),
+       "X-Search-Reason": encodeURIComponent(searchAnalysis.reason),
+       "X-RAG-Used": (ragUsed || webSearchUsed).toString(),
+       "X-Provider": providerUsed,
+       "X-Fallback": fallbackOccurred.toString(),
+     } as Record<string, string>;

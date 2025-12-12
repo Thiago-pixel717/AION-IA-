@@ -1,0 +1,7 @@
+{
+  "sessionId": "sess-t3",
+  "specialization": "general",
+  "messages": [
+    { "role": "user", "content": "cotação do dólar hoje" }
+  ]
+}

@@ -1,0 +1,82 @@
+diff --git a/supabase/functions/smart-chat/index.ts b/supabase/functions/smart-chat/index.ts
+--- a/supabase/functions/smart-chat/index.ts
++++ b/supabase/functions/smart-chat/index.ts
+@@
+ async function callProviderStream(
+   provider: string,
+   messages: any[],
+   timeoutMs: number,
+ ): Promise<Response> {
+@@
+   }
+ }
++
++// ==================== New: Provider adapters (text mode) and Orchestrator ====================
++// Normaliza conteúdo para texto em pt-BR (o tom/idioma já é reforçado no system prompt)
++function normalizeTextPtBR(content: unknown): string {
++  if (typeof content === 'string') return content;
++  try { return JSON.stringify(content); } catch { return String(content ?? ''); }
++}
++
++type ProviderResult = { text: string; metadata: Record<string, unknown> };
++
++async function callGatewayJSON(model: string, messages: any[], timeoutMs: number): Promise<ProviderResult> {
++  const LOVABLE_API_KEY = Deno.env.get("LOVABLE_API_KEY");
++  if (!LOVABLE_API_KEY) throw new Error("LOVABLE_API_KEY is not configured");
++  const controller = new AbortController();
++  const id = setTimeout(() => controller.abort(), timeoutMs);
++  try {
++    const res = await fetch("https://ai.gateway.lovable.dev/v1/chat/completions", {
++      method: "POST",
++      headers: { Authorization: `Bearer ${LOVABLE_API_KEY}`, "Content-Type": "application/json" },
++      body: JSON.stringify({ model, messages, stream: false }),
++      signal: controller.signal,
++    });
++    if (!res.ok) throw new Error(`Gateway error ${res.status}`);
++    const data = await res.json();
++    const text = normalizeTextPtBR(data?.choices?.[0]?.message?.content ?? "");
++    return { text, metadata: { status: res.status, model } };
++  } finally {
++    clearTimeout(id);
++  }
++}
++
++// Adaptadores por provedor (modo JSON - texto puro)
++async function callOpenAIText(messages: any[], timeoutMs: number): Promise<ProviderResult> {
++  const model = Deno.env.get("OPENAI_MODEL") || "openai/gpt-4o-mini";
++  return callGatewayJSON(model, messages, timeoutMs);
++}
++async function callClaudeText(messages: any[], timeoutMs: number): Promise<ProviderResult> {
++  const model = Deno.env.get("CLAUDE_MODEL") || "anthropic/claude-3-5-sonnet";
++  return callGatewayJSON(model, messages, timeoutMs);
++}
++async function callGeminiText(messages: any[], timeoutMs: number): Promise<ProviderResult> {
++  const model = Deno.env.get("GEMINI_MODEL") || "google/gemini-2.5-flash";
++  return callGatewayJSON(model, messages, timeoutMs);
++}
++
++// Orquestrador textual com timeout e retry 1x no primário
++export async function callProviderWithTimeout(
++  provider: string,
++  messages: any[],
++  timeoutMs: number,
++  retry = 1,
++): Promise<{ provider: string; text: string; metadata: Record<string, unknown> }> {
++  const adapters: Record<string, (m: any[], t: number) => Promise<ProviderResult>> = {
++    openai: callOpenAIText,
++    claude: callClaudeText,
++    gemini: callGeminiText,
++  };
++  const adapter = adapters[provider] || callGeminiText;
++  let lastErr: unknown = null;
++  for (let i = 0; i <= retry; i++) {
++    try {
++      const { text, metadata } = await adapter(messages, timeoutMs);
++      if (text && text.trim().length > 0) return { provider, text, metadata };
++      lastErr = new Error("Empty text");
++    } catch (e) {
++      lastErr = e;
++    }
++  }
++  throw lastErr ?? new Error("Provider failed");
++}

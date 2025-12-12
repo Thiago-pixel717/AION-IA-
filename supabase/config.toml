@@ -1,0 +1,16 @@
+project_id = "rywfzsbjffjtlpdfjflw"
+
+[functions.chat]
+verify_jwt = false
+
+[functions.analyze-file]
+verify_jwt = false
+
+[functions.text-to-speech]
+verify_jwt = false
+
+[functions.web-search]
+verify_jwt = false
+
+[functions.smart-chat]
+verify_jwt = false

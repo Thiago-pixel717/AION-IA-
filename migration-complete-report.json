@@ -1,0 +1,154 @@
+{
+  "generated_at": "${ISO_8601}",
+  "summary": {
+    "objective": "Migrar inteligência Chat-Imob → AION (smart-chat)",
+    "status": "pending-verification"
+  },
+  "patches": [
+    {
+      "id": "01-websearch-prompt",
+      "file": "patches/01-websearch-prompt.patch",
+      "status": "ready",
+      "applied": false,
+      "notes": "Heurísticas needsWebSearch + novo builder de prompt. Parte já integrada no código atual; patch pode conflitar."
+    },
+    {
+      "id": "02-rag",
+      "file": "patches/02-rag.patch",
+      "status": "ready",
+      "applied": false,
+      "notes": "retrieveInjectedContext + thresholds; utilidades RAG. Algumas funções já existem; aplicar somente se desejar alinhar ao diff."
+    },
+    {
+      "id": "03-orchestrator",
+      "file": "patches/03-orchestrator.patch",
+      "status": "ready",
+      "applied": false,
+      "notes": "Adaptadores em modo texto + callProviderWithTimeout. O código atual usa streaming; revisar se deseja migrar para texto."
+    },
+    {
+      "id": "04-logs",
+      "file": "patches/04-logs.patch",
+      "status": "ready",
+      "applied": false,
+      "notes": "logIaDecision + pontos de chamada e headers já parcialmente presentes."
+    },
+    {
+      "id": "05-tests",
+      "file": "patches/05-tests.patch",
+      "status": "ready",
+      "applied": false,
+      "notes": "Runner e samples já foram adicionados diretamente como arquivos; patch é redundante."
+    },
+    {
+      "id": "final-aggregate",
+      "file": "patches/final_migration.patch",
+      "status": "ready",
+      "applied": false,
+      "notes": "Pacote agregado; contém um cabeçalho Authorization com quote que pode precisar de ajuste manual. Preferir aplicar patches individuais."
+    }
+  ],
+  "modified_files": [
+    "supabase/functions/smart-chat/index.ts",
+    "supabase/functions/web-search/index.ts",
+    "supabase/functions/chat/index.ts",
+    "supabase/functions/_types.d.ts",
+    "supabase/tests/ingest-docs.ts",
+    "supabase/tests/smoke-smart-chat.ts",
+    "supabase/tests/sample-chats.json",
+    "tests/sample-chats.json",
+    "run-smart-chat-tests.mjs",
+    "tools/ingest-sample-docs.mjs",
+    "sql/setup_kb_and_logs.sql",
+    "supabase/migrations/20251211_ai_intelligence_setup.sql",
+    "supabase/migrations/20251211_documents_table.sql",
+    "patches/01-websearch-prompt.patch",
+    "patches/02-rag.patch",
+    "patches/03-orchestrator.patch",
+    "patches/04-logs.patch",
+    "patches/05-tests.patch",
+    "patches/final_migration.patch",
+    "patches/sample-commits.patch",
+    ".env.example",
+    ".env",
+    "README_migration.md"
+  ],
+  "tests": {
+    "runner": "run-smart-chat-tests.mjs",
+    "report_path": "tests/report.json",
+    "executed": false,
+    "endpoint": null,
+    "summary": { "total": 12, "passed": null, "failed": null },
+    "how_to_run": "node run-smart-chat-tests.mjs --endpoint=\"https://<proj>.supabase.co\" --apikey=\"<SERVICE_ROLE_KEY>\"",
+    "notes": "Requer Functions publicadas, tabela ia_logs criada e service_role para leitura via REST."
+  },
+  "sql": {
+    "file": "sql/setup_kb_and_logs.sql",
+    "applied": false,
+    "objects": {
+      "tables": ["kb_documents", "ia_logs"],
+      "rpc": ["match_documents(vector(1536), integer, text)"],
+      "indexes": ["kb_documents_embedding_idx"]
+    }
+  },
+  "env_required": [
+    "SUPABASE_URL",
+    "SUPABASE_SERVICE_ROLE_KEY",
+    "OPENAI_API_KEY",
+    "OPENAI_EMBEDDINGS_MODEL",
+    "PROVIDER_ORDER",
+    "PRIMARY_TIMEOUT_MS",
+    "PROVIDER_RETRY",
+    "RAG_GOOD_THRESHOLD",
+    "RAG_MEDIUM_THRESHOLD",
+    "RAG_TOP_K",
+    "LOVABLE_API_KEY",
+    "OPENAI_MODEL",
+    "CLAUDE_MODEL",
+    "GEMINI_MODEL"
+  ],
+  "checklist_executavel": [
+    {
+      "id": "sql-apply",
+      "description": "Aplicar SQL no Supabase",
+      "command": "(copiar conteúdo de sql/setup_kb_and_logs.sql no SQL Editor do Supabase e executar)",
+      "expected": "kb_documents, ia_logs e RPC criados; grants/rls aplicados"
+    },
+    {
+      "id": "ingest-docs",
+      "description": "Ingerir documentos de teste com embeddings",
+      "command": "node tools/ingest-sample-docs.mjs --url \"$SUPABASE_URL\" --key \"$SUPABASE_SERVICE_ROLE_KEY\" --table documents --model text-embedding-3-large --doc \"Titulo|Conteudo...\"",
+      "expected": "Linhas inseridas em documents/kb_documents com embedding"
+    },
+    {
+      "id": "run-tests",
+      "description": "Executar testes automáticos",
+      "command": "node run-smart-chat-tests.mjs --endpoint=\"$SUPABASE_URL\" --apikey=\"$SUPABASE_SERVICE_ROLE_KEY\"",
+      "expected": "tests/report.json com passed >= 8/12 inicialmente"
+    },
+    {
+      "id": "manual-checks",
+      "description": "Validar manualmente headers e fallback de provider",
+      "command": "curl -sS -X POST \"$SUPABASE_URL/functions/v1/smart-chat\" -H \"Authorization: Bearer $SUPABASE_SERVICE_ROLE_KEY\" -H \"Content-Type: application/json\" -d '{\\\"specialization\\\":\\\"imobiliario\\\",\\\"messages\\\":[{\\\"role\\\":\\\"user\\\",\\\"content\\\":\\\"Quando será entregue o empreendimento X?\\\"}]}' -D - | head -n 50",
+      "expected": "Headers X-Search-Needed=true, X-Provider preenchido; fallback quando primário falha"
+    }
+  ],
+  "recommendations": [
+    {
+      "title": "Ajustar thresholds RAG",
+      "details": "Use RAG_GOOD_THRESHOLD=0.75 e RAG_MEDIUM_THRESHOLD=0.6 como base. Calibre com dados do ia_logs (similarity e sucesso)."
+    },
+    {
+      "title": "Monitorar ia_logs",
+      "details": "Acompanhe provider, providers_tried, fallback e latência. Crie dashboards para identificar gargalos."
+    },
+    {
+      "title": "UI: origem da resposta",
+      "details": "Exibir badges para RAG/WebSearch e prefixo \"🔎\" quando apropriado, para transparência ao usuário final."
+    },
+    {
+      "title": "Provedores e timeouts",
+      "details": "Defina PROVIDER_ORDER e chaves válidas. Timeout do primário 8s (PRIMARY_TIMEOUT_MS) com retry 1x antes de fallback."
+    }
+  ]
+}

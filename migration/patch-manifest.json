@@ -1,0 +1,80 @@
+[
+  {
+    "id": "Patch-001",
+    "target-file": "supabase/functions/smart-chat/index.ts",
+    "description": "Adicionar heurísticas needsWebSearch (quando/preço/entrega/nomes próprios/domínio imobiliário) e função analyzer para telemetria.",
+    "estimated-diff-size": "~120-180 LOC"
+  },
+  {
+    "id": "Patch-002",
+    "target-file": "supabase/functions/smart-chat/index.ts",
+    "description": "Integrar RAG: createEmbedding/getEmbedding, semanticSearch (RPC match_documents), thresholds (GOOD≥0.75, OK≥0.60), buildInjectedContext (≤6000 chars).",
+    "estimated-diff-size": "~180-260 LOC"
+  },
+  {
+    "id": "Patch-003",
+    "target-file": "supabase/functions/web-search/index.ts",
+    "description": "Adicionar modo JSON (stream=false) retornando {text} e manter SSE como padrão; aceitar searchType=imoveis|general.",
+    "estimated-diff-size": "~40-80 LOC"
+  },
+  {
+    "id": "Patch-004",
+    "target-file": "supabase/functions/smart-chat/index.ts",
+    "description": "Fallback para web-search quando RAG inexistente ou fraco (<0.60); injetar snippet de web no contexto.",
+    "estimated-diff-size": "~40-80 LOC"
+  },
+  {
+    "id": "Patch-005",
+    "target-file": "supabase/functions/smart-chat/index.ts",
+    "description": "Orquestrador de provedores: PROVIDER_ORDER por env, adapters callOpenAI/Claude/Gemini via gateway, timeout 8s + retry 1×, fallback, headers X-Provider/X-Fallback, logs em ia_logs.",
+    "estimated-diff-size": "~140-220 LOC"
+  },
+  {
+    "id": "Patch-006",
+    "target-file": "supabase/migrations/20251211_ai_intelligence_setup.sql",
+    "description": "Criar ia_logs, RPC match_documents, helper get_vector_dim; habilitar pgvector.",
+    "estimated-diff-size": "~70-110 LOC"
+  },
+  {
+    "id": "Patch-007",
+    "target-file": "supabase/migrations/20251211_documents_table.sql",
+    "description": "Criar tabela documents (embedding vector(3072)) + índice ivfflat; notas sobre dimensão 1536/3072.",
+    "estimated-diff-size": "~20-50 LOC"
+  },
+  {
+    "id": "Patch-008",
+    "target-file": "supabase/tests/ingest-docs.ts",
+    "description": "Script Deno para ingerir documentos de exemplo com embeddings (OpenAI) via REST do Supabase.",
+    "estimated-diff-size": "~80-130 LOC"
+  },
+  {
+    "id": "Patch-009",
+    "target-file": "supabase/tests/smoke-smart-chat.ts",
+    "description": "Script Deno de smoke test: envia sample-chats, lê headers SSE (X-Search-Needed, X-RAG-Used, X-Provider, X-Fallback).",
+    "estimated-diff-size": "~80-130 LOC"
+  },
+  {
+    "id": "Patch-010",
+    "target-file": "supabase/tests/sample-chats.json",
+    "description": "Casos de teste: conceituais vs sensíveis a tempo/preço/entrega (imobiliário e geral).",
+    "estimated-diff-size": "~20-40 LOC"
+  },
+  {
+    "id": "Patch-011",
+    "target-file": "supabase/functions/_types.d.ts",
+    "description": "Tipagens mínimas (Deno/env/imports remotos) para reduzir lints no IDE sem afetar runtime.",
+    "estimated-diff-size": "~20-40 LOC"
+  },
+  {
+    "id": "Patch-012",
+    "target-file": "supabase/functions/smart-chat/index.ts",
+    "description": "Alinhar template de prompt (imobiliário) ao texto exato fornecido e garantir injeção de contexto (≤6000 chars).",
+    "estimated-diff-size": "~40-80 LOC"
+  },
+  {
+    "id": "Patch-013",
+    "target-file": "supabase/functions/chat/index.ts",
+    "description": "(Opcional) Tornar gateway um proxy para smart-chat mantendo payload/compatibilidade.",
+    "estimated-diff-size": "~30-60 LOC"
+  }
+]

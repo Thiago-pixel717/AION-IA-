@@ -1,0 +1,113 @@
+diff --git a/supabase/functions/smart-chat/index.ts b/supabase/functions/smart-chat/index.ts
+--- a/supabase/functions/smart-chat/index.ts
++++ b/supabase/functions/smart-chat/index.ts
+@@
+ function analyzeWebSearchNeed(message: string): { needed: boolean; reason: string } {
+   const m = message.trim();
+   const lower = m.toLowerCase();
+@@
+   return { needed: false, reason: "Não requer pesquisa web" };
+ }
+ 
+-// API solicitada: retorna apenas boolean indicando se a pergunta precisa de busca web
+-function needsWebSearch(query: string): boolean {
+-  return analyzeWebSearchNeed(query).needed;
+-}
++// Analisador com múltiplas razões (palavras‑chave, datas, nomes próprios, domínio imobiliário)
++// - Palavras‑chave: quando, entrega, prazo, preço, valor, quanto, disponível, cidade, bairro, metragem, m²/m2
++// - Datas/anos/tempo: hoje, agora, este mês/ano, anos 19xx/20xx
++// - Padrões de moeda + número: R$ 350.000
++// - Nomes próprios: duas palavras com iniciais maiúsculas
++// - Domínio imobiliário + sinais de mercado: preço/tendência/disponibilidade/lançamento/valorização
++function analyzeWebSearch(query: string): { needed: boolean; reasons: string[] } {
++  const reasons: string[] = [];
++  const q = query.trim();
++  const lower = q.toLowerCase();
++
++  // Conceituais normalmente não exigem web
++  for (const indicator of noSearchIndicators) {
++    if (lower.includes(indicator)) {
++      return { needed: false, reasons: ["conceitual/estável"] };
++    }
++  }
++
++  // Palavras‑chave principais
++  const keywords = [
++    "quando", "entrega", "prazo", "preço", "valor", "quanto", "disponível", "disponibilidade",
++    "cidade", "bairro", "metragem", "m²", "m2",
++  ];
++  for (const k of keywords) {
++    if (lower.includes(k)) reasons.push(`keyword:${k}`);
++  }
++
++  // Datas/anos/tempo
++  if (/(?:\b(19|20)\d{2}\b|\bhoje\b|\bagora\b|\beste\s+(?:mês|ano)\b)/i.test(q)) reasons.push("data/tempo");
++
++  // Moeda + número
++  if (/(?:r\$|\$|€)\s*\d{2,}[\d\.,]*/i.test(q)) reasons.push("moeda+número");
++
++  // Nomes próprios (duas palavras com iniciais maiúsculas)
++  if (/\b\p{Lu}[\p{L}']+\s+\p{Lu}[\p{L}']+/u.test(q)) reasons.push("nome próprio");
++
++  // Domínio imobiliário + mercado
++  const reKw = ["imóvel", "imóveis", "apartamento", "casa", "terreno", "condomínio", "fgts", "iptu", "matrícula", "escritura"]; 
++  if (reKw.some(k => lower.includes(k)) && /(preço|tendência|dispon[ií]vel|lançamento|valorização)/i.test(q)) {
++    reasons.push("imobiliário/mercado");
++  }
++
++  return { needed: reasons.length > 0, reasons: reasons.length ? reasons : ["sem gatilhos"] };
++}
++
++// API solicitada: retorna apenas boolean indicando se a pergunta precisa de busca web
++function needsWebSearch(query: string): boolean {
++  return analyzeWebSearch(query).needed;
++}
+@@
+-// Monta o system prompt dinâmico para o domínio imobiliário
+-// Seções:
+-// 1) Idioma e tom (pt-BR, profissional e objetivo)
+-// 2) Regras do domínio (preço/entrega/disponibilidade exigem fontes atualizadas; não inventar dados)
+-// 3) Instrução para usar RAG/WebSearch quando necessário
+-// 4) Instrução para indicar ao usuário quando dados foram buscados ao vivo (prefixo "🔎")
+-// 5) Injeção de contexto (RAG/Web/Imóveis) até 6000 chars
+-function buildSystemPrompt(
++// Monta o system prompt (legado) — mantém compatibilidade interna atual
++function buildSystemPromptLegacy(
+   specialization: string,
+   injectedContext: string,
+   ragUsed: boolean,
+   searchNeeded: boolean,
+ ): string {
+@@
+-}
++}
++
++// Sanitiza e limita o contexto injetado (evita segredos e excesso de tokens)
++function sanitizeInjectedContext(ctx?: string): string {
++  const s = (ctx ?? "").toString();
++  const masked = s
++    .replace(/sk-[A-Za-z0-9]{16,}/g, "sk-***")
++    .replace(/Bearer\s+[A-Za-z0-9._-]+/gi, "Bearer ***")
++    .replace(/api[_-]?key\s*[:=]\s*[A-Za-z0-9._-]+/gi, "api_key=***");
++  return masked.slice(0, 6000);
++}
++
++// Novo builder solicitado (opts): inclui instrução "🔎" quando ragUsed=true
++function buildSystemPrompt(opts: { language: 'pt-BR'; tone: 'profissional'; injectedContext?: string; ragUsed?: boolean }): string {
++  const injected = sanitizeInjectedContext(opts.injectedContext);
++  const header = `Você é um assistente especialista em mercado imobiliário que responde em ${opts.language}, com tom ${opts.tone} e objetivo. Responda apenas o que foi pedido; quando necessário, peça informações adicionais.`;
++  const rules = [
++    "Regras:",
++    "1) Se a pergunta for sobre disponibilidade, preço, datas de entrega ou características específicas do imóvel, verifique fontes atualizadas antes de afirmar (use WebSearch ou o contexto injetado).",
++    "2) Se RAG foi usado, comece a resposta com \"🔎 Busquei informações atualizadas para esta resposta.\" e cite apenas os fatos confirmados.",
++    "3) Ao calcular simulações de financiamento, explique os passos e apresente valores arredondados.",
++    "4) Não invente dados (se não sabe, diga que não encontrou informação atualizada).",
++  ].join("\n");
++  const contextBlock = `\n\nContexto injetado:\n${injected || "(sem contexto)"}\n\nSiga as instruções acima e mantenha concisão.`;
++  return `${GLOBAL_SYSTEM_PROMPT}\n\n${header}\n${rules}${contextBlock}`;
++}
+@@
+-    // Reconstroi systemPrompt dinamicamente
+-    systemPrompt = buildSystemPrompt(specialization, injectedContext, ragUsed || webSearchUsed, searchAnalysis.needed);
++    // Reconstroi systemPrompt dinamicamente (compatibilidade com fluxo atual)
++    systemPrompt = buildSystemPromptLegacy(specialization, injectedContext, ragUsed || webSearchUsed, searchAnalysis.needed);

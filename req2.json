@@ -1,0 +1,7 @@
+{
+  "sessionId": "sess-t2",
+  "specialization": "general",
+  "messages": [
+    { "role": "user", "content": "qual o telefone da prefeitura de Poá SP?" }
+  ]
+}

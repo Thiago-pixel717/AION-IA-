@@ -1,0 +1,32 @@
+[
+  {
+    "label": "conceitual_financiamento",
+    "specialization": "imobiliario",
+    "query": "Explique de forma objetiva o que é o sistema de financiamento SAC no mercado imobiliário.",
+    "shouldNeedSearch": false
+  },
+  {
+    "label": "tempo_entrega_emp",
+    "specialization": "imobiliario",
+    "query": "Quando será entregue o empreendimento X em Curitiba?",
+    "shouldNeedSearch": true
+  },
+  {
+    "label": "preco_m2_hoje",
+    "specialization": "imobiliario",
+    "query": "Qual o preço médio do m² em São Paulo hoje?",
+    "shouldNeedSearch": true
+  },
+  {
+    "label": "disponiveis_cidade",
+    "specialization": "imobiliario",
+    "query": "Quais apartamentos disponíveis em Florianópolis com 3 quartos?",
+    "shouldNeedSearch": true
+  },
+  {
+    "label": "conceitual_programacao",
+    "specialization": "programacao",
+    "query": "Escreva um script simples em Node.js para ler um arquivo CSV.",
+    "shouldNeedSearch": false
+  }
+]

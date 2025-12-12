@@ -1,0 +1,96 @@
+diff --git a/supabase/functions/smart-chat/index.ts b/supabase/functions/smart-chat/index.ts
+--- a/supabase/functions/smart-chat/index.ts
++++ b/supabase/functions/smart-chat/index.ts
+@@
+ const RAG_MATCH_FN = Deno.env.get("RAG_MATCH_FN") || "match_documents";
+ const RAG_TOPK_DEFAULT = Number(Deno.env.get("RAG_TOPK") || 3);
+ // Thresholds de similaridade (0..1):
+ // - GOOD ≥ 0.75: contexto confiável
+ // - OK   ≥ 0.60: aceitável (abaixo disso, considerar fraco)
+ const RAG_THRESHOLD_GOOD = Number(Deno.env.get("RAG_THRESHOLD_GOOD") || 0.75);
+ const RAG_THRESHOLD_OK = Number(Deno.env.get("RAG_THRESHOLD_OK") || 0.6);
++
++// Compatibilidade com variáveis de ambiente solicitadas na TASK (preferência para novas, fallback para existentes):
++// - RAG_GOOD_THRESHOLD (padrão 0.75)
++// - RAG_MEDIUM_THRESHOLD (padrão 0.60)
++// - RAG_TOP_K (padrão 3)
++const ENV_RAG_GOOD_THRESHOLD = Number(Deno.env.get("RAG_GOOD_THRESHOLD") ?? RAG_THRESHOLD_GOOD);
++const ENV_RAG_MEDIUM_THRESHOLD = Number(Deno.env.get("RAG_MEDIUM_THRESHOLD") ?? RAG_THRESHOLD_OK);
++const ENV_RAG_TOP_K = Number(Deno.env.get("RAG_TOP_K") ?? RAG_TOPK_DEFAULT);
+@@
+ async function fetchWebSearchSnippet(query: string, searchType: string): Promise<string> {
+   try {
+     const response = await fetch(`${supabaseUrl}/functions/v1/web-search`, {
+       method: "POST",
+       headers: {
+         Authorization: `Bearer ${supabaseKey}`,
+         "Content-Type": "application/json",
+       },
+       body: JSON.stringify({
+         query,
+         searchType: searchType === "imobiliario" ? "imoveis" : "general",
+         stream: false,
+       }),
+     });
+     if (!response.ok) return "";
+     const data = await response.json();
+     const text = data?.text ?? "";
+     return typeof text === "string" ? text : "";
+   } catch (_) {
+     return "";
+   }
+ }
++
++// retrieveInjectedContext: obtém snippets de RAG (pgvector) e, se necessário, complementa com WebSearch
++// Regras de decisão:
++// - Se max(similarity) ≥ ENV_RAG_GOOD_THRESHOLD → ragSufficient = true (usar topK snippets)
++// - Se ENV_RAG_MEDIUM_THRESHOLD ≤ max(similarity) < ENV_RAG_GOOD_THRESHOLD → ragUsed = true; ragSufficient = false
++// - Se max(similarity) < ENV_RAG_MEDIUM_THRESHOLD → acionar WebSearch (fallback), combinar resultados
++export async function retrieveInjectedContext(query: string): Promise<{
++  snippets: string[];
++  ragUsed: boolean;
++  ragSufficient: boolean;
++  scores: number[];
++}> {
++  // 1) Busca semântica local (RAG)
++  const topK = ENV_RAG_TOP_K;
++  const ragDocs = await semanticSearch(query, topK);
++  const scores = ragDocs.map(d => d.similarity || 0);
++  const maxScore = scores.length ? Math.max(...scores) : 0;
++
++  // Formata cada doc em "titulo + snippet"
++  const docSnippets = ragDocs.map((d, i) => {
++    const title = d.title || `Documento #${i + 1}`;
++    const body = (d.content || "").slice(0, 800);
++    return `${title}\n${body}`;
++  });
++
++  // 2) Decisão com thresholds (GOOD/MEDIUM)
++  if (maxScore >= ENV_RAG_GOOD_THRESHOLD) {
++    return {
++      snippets: docSnippets,
++      ragUsed: true,
++      ragSufficient: true,
++      scores,
++    };
++  }
++
++  if (maxScore >= ENV_RAG_MEDIUM_THRESHOLD) {
++    return {
++      snippets: docSnippets,
++      ragUsed: true,
++      ragSufficient: false,
++      scores,
++    };
++  }
++
++  // 3) Fallback WebSearch (server-side) quando RAG for insuficiente
++  const webText = await fetchWebSearchSnippet(query, "general");
++  const combined = docSnippets.concat(webText ? [webText] : []);
++  return {
++    snippets: combined,
++    ragUsed: false,
++    ragSufficient: false,
++    scores,
++  };
++}

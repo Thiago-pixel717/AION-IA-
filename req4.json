@@ -1,0 +1,7 @@
+{
+  "sessionId": "sess-t4",
+  "specialization": "general",
+  "messages": [
+    { "role": "user", "content": "me ajuda a filtrar apartamentos 2 dorms Suzano até R$ 300k" }
+  ]
+}

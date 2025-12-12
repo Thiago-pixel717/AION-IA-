@@ -1,0 +1,11 @@
+{
+  "concise": true,
+  "no_emojis": false,
+  "no_headers": true,
+  "links_markdown": true,
+  "priority_links": [
+    "https://www.lopes.com.br/",
+    "https://www.tenda.com/",
+    "https://sousaaraujo.com.br/"
+  ]
+}

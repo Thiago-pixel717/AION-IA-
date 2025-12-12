@@ -1,0 +1,7 @@
+{
+  "sessionId": "sess-t1",
+  "specialization": "general",
+  "messages": [
+    { "role": "user", "content": "que dia é hoje?" }
+  ]
+}

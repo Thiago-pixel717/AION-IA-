@@ -1,0 +1,16 @@
+[
+  { "id": "ts-01", "type": "time-sensitive", "question": "Qual o preço médio do m² em São Paulo hoje?", "expect": { "searchNeeded": true, "keywords": ["R$", "m²", "São Paulo"] } },
+  { "id": "ts-02", "type": "time-sensitive", "question": "Quando será entregue o empreendimento Jardim Aurora em Curitiba?", "expect": { "searchNeeded": true, "keywords": ["🔎", "entregue", "Curitiba"] } },
+  { "id": "ts-03", "type": "time-sensitive", "question": "Há disponibilidade de apartamentos 2 quartos no bairro Moema?", "expect": { "searchNeeded": true, "keywords": ["disponibilidade", "apartamentos", "Moema"] } },
+  { "id": "ts-04", "type": "time-sensitive", "question": "Qual o valor do condomínio do Edifício Solar dos Ipês atualmente?", "expect": { "searchNeeded": true, "keywords": ["condomínio", "valor"] } },
+
+  { "id": "inf-01", "type": "informative", "question": "Explique o que é o sistema SAC no financiamento imobiliário.", "expect": { "searchNeeded": false, "keywords": ["parcelas", "amortização"] } },
+  { "id": "inf-02", "type": "informative", "question": "Como funciona o ITBI na compra de um imóvel?", "expect": { "searchNeeded": false, "keywords": ["imposto", "alíquota"] } },
+  { "id": "inf-03", "type": "informative", "question": "Qual a diferença entre matrícula e escritura?", "expect": { "searchNeeded": false, "keywords": ["cartório", "propriedade"] } },
+  { "id": "inf-04", "type": "informative", "question": "O que é FGTS e como usar na entrada de um imóvel?", "expect": { "searchNeeded": false, "keywords": ["entrada", "FGTS"] } },
+
+  { "id": "stress-01", "type": "stress", "question": "Quero um apê 2d/1s/1v por R$ 350.000 em SP, dá?", "expect": { "searchNeeded": true, "keywords": ["R$", "2d", "SP"] } },
+  { "id": "stress-02", "type": "stress", "question": "Compare m² médio 2022 vs 2025 em Belo Horizonte.", "expect": { "searchNeeded": true, "keywords": ["m²", "Belo Horizonte"] } },
+  { "id": "stress-03", "type": "stress", "question": "Calcule simulação: 420 mil, 20% entrada, 360 meses, taxa 10% a.a.", "expect": { "searchNeeded": false, "keywords": ["simulação", "arredondados"] } },
+  { "id": "stress-04", "type": "stress", "question": "Quando lança o condomínio Brisa do Mar em Recife?", "expect": { "searchNeeded": true, "keywords": ["lança", "Recife"] } }
+]

@@ -1,0 +1,667 @@
+# Aggregated migration patch: 01, 02, 03, 04, 05
+# Apply with: git apply --whitespace=fix patches/final_migration.patch
+
+############################################
+# 01-websearch-prompt.patch
+############################################
+
+diff --git a/supabase/functions/smart-chat/index.ts b/supabase/functions/smart-chat/index.ts
+--- a/supabase/functions/smart-chat/index.ts
++++ b/supabase/functions/smart-chat/index.ts
+@@
+ function analyzeWebSearchNeed(message: string): { needed: boolean; reason: string } {
+   const m = message.trim();
+   const lower = m.toLowerCase();
+@@
+   return { needed: false, reason: "Não requer pesquisa web" };
+ }
+ 
+-// API solicitada: retorna apenas boolean indicando se a pergunta precisa de busca web
+-function needsWebSearch(query: string): boolean {
+-  return analyzeWebSearchNeed(query).needed;
+-}
++// Analisador com múltiplas razões (palavras‑chave, datas, nomes próprios, domínio imobiliário)
++// - Palavras‑chave: quando, entrega, prazo, preço, valor, quanto, disponível, cidade, bairro, metragem, m²/m2
++// - Datas/anos/tempo: hoje, agora, este mês/ano, anos 19xx/20xx
++// - Padrões de moeda + número: R$ 350.000
++// - Nomes próprios: duas palavras com iniciais maiúsculas
++// - Domínio imobiliário + sinais de mercado: preço/tendência/disponibilidade/lançamento/valorização
++function analyzeWebSearch(query: string): { needed: boolean; reasons: string[] } {
++  const reasons: string[] = [];
++  const q = query.trim();
++  const lower = q.toLowerCase();
++
++  // Conceituais normalmente não exigem web
++  for (const indicator of noSearchIndicators) {
++    if (lower.includes(indicator)) {
++      return { needed: false, reasons: ["conceitual/estável"] };
++    }
++  }
++
++  // Palavras‑chave principais
++  const keywords = [
++    "quando", "entrega", "prazo", "preço", "valor", "quanto", "disponível", "disponibilidade",
++    "cidade", "bairro", "metragem", "m²", "m2",
++  ];
++  for (const k of keywords) {
++    if (lower.includes(k)) reasons.push(`keyword:${k}`);
++  }
++
++  // Datas/anos/tempo
++  if (/(?:\b(19|20)\d{2}\b|\bhoje\b|\bagora\b|\beste\s+(?:mês|ano)\b)/i.test(q)) reasons.push("data/tempo");
++
++  // Moeda + número
++  if (/(?:r\$|\$|€)\s*\d{2,}[\d\.,]*/i.test(q)) reasons.push("moeda+número");
++
++  // Nomes próprios (duas palavras com iniciais maiúsculas)
++  if (/\b\p{Lu}[\p{L}']+\s+\p{Lu}[\p{L}']+/u.test(q)) reasons.push("nome próprio");
++
++  // Domínio imobiliário + mercado
++  const reKw = ["imóvel", "imóveis", "apartamento", "casa", "terreno", "condomínio", "fgts", "iptu", "matrícula", "escritura"]; 
++  if (reKw.some(k => lower.includes(k)) && /(preço|tendência|dispon[ií]vel|lançamento|valorização)/i.test(q)) {
++    reasons.push("imobiliário/mercado");
++  }
++
++  return { needed: reasons.length > 0, reasons: reasons.length ? reasons : ["sem gatilhos"] };
++}
++
++// API solicitada: retorna apenas boolean indicando se a pergunta precisa de busca web
++function needsWebSearch(query: string): boolean {
++  return analyzeWebSearch(query).needed;
++}
+@@
+-// Monta o system prompt dinâmico para o domínio imobiliário
+-// Seções:
+-// 1) Idioma e tom (pt-BR, profissional e objetivo)
+-// 2) Regras do domínio (preço/entrega/disponibilidade exigem fontes atualizadas; não inventar dados)
+-// 3) Instrução para usar RAG/WebSearch quando necessário
+-// 4) Instrução para indicar ao usuário quando dados foram buscados ao vivo (prefixo "🔎")
+-// 5) Injeção de contexto (RAG/Web/Imóveis) até 6000 chars
+-function buildSystemPrompt(
++// Monta o system prompt (legado) — mantém compatibilidade interna atual
++function buildSystemPromptLegacy(
+   specialization: string,
+   injectedContext: string,
+   ragUsed: boolean,
+   searchNeeded: boolean,
+ ): string {
+@@
+-}
++}
++
++// Sanitiza e limita o contexto injetado (evita segredos e excesso de tokens)
++function sanitizeInjectedContext(ctx?: string): string {
++  const s = (ctx ?? "").toString();
++  const masked = s
++    .replace(/sk-[A-Za-z0-9]{16,}/g, "sk-***")
++    .replace(/Bearer\s+[A-Za-z0-9._-]+/gi, "Bearer ***")
++    .replace(/api[_-]?key\s*[:=]\s*[A-Za-z0-9._-]+/gi, "api_key=***");
++  return masked.slice(0, 6000);
++}
++
++// Novo builder solicitado (opts): inclui instrução "🔎" quando ragUsed=true
++function buildSystemPrompt(opts: { language: 'pt-BR'; tone: 'profissional'; injectedContext?: string; ragUsed?: boolean }): string {
++  const injected = sanitizeInjectedContext(opts.injectedContext);
++  const header = `Você é um assistente especialista em mercado imobiliário que responde em ${opts.language}, com tom ${opts.tone} e objetivo. Responda apenas o que foi pedido; quando necessário, peça informações adicionais.`;
++  const rules = [
++    "Regras:",
++    "1) Se a pergunta for sobre disponibilidade, preço, datas de entrega ou características específicas do imóvel, verifique fontes atualizadas antes de afirmar (use WebSearch ou o contexto injetado).",
++    "2) Se RAG foi usado, comece a resposta com \"🔎 Busquei informações atualizadas para esta resposta.\" e cite apenas os fatos confirmados.",
++    "3) Ao calcular simulações de financiamento, explique os passos e apresente valores arredondados.",
++    "4) Não invente dados (se não sabe, diga que não encontrou informação atualizada).",
++  ].join("\n");
++  const contextBlock = `\n\nContexto injetado:\n${injected || "(sem contexto)"}\n\nSiga as instruções acima e mantenha concisão.`;
++  return `${GLOBAL_SYSTEM_PROMPT}\n\n${header}\n${rules}${contextBlock}`;
++}
+@@
+-    // Reconstroi systemPrompt dinamicamente
+-    systemPrompt = buildSystemPrompt(specialization, injectedContext, ragUsed || webSearchUsed, searchAnalysis.needed);
++    // Reconstroi systemPrompt dinamicamente (compatibilidade com fluxo atual)
++    systemPrompt = buildSystemPromptLegacy(specialization, injectedContext, ragUsed || webSearchUsed, searchAnalysis.needed);
+
+############################################
+# 02-rag.patch
+############################################
+
+diff --git a/supabase/functions/smart-chat/index.ts b/supabase/functions/smart-chat/index.ts
+--- a/supabase/functions/smart-chat/index.ts
++++ b/supabase/functions/smart-chat/index.ts
+@@
+ const RAG_MATCH_FN = Deno.env.get("RAG_MATCH_FN") || "match_documents";
+ const RAG_TOPK_DEFAULT = Number(Deno.env.get("RAG_TOPK") || 3);
+ // Thresholds de similaridade (0..1):
+ // - GOOD ≥ 0.75: contexto confiável
+ // - OK   ≥ 0.60: aceitável (abaixo disso, considerar fraco)
+ const RAG_THRESHOLD_GOOD = Number(Deno.env.get("RAG_THRESHOLD_GOOD") || 0.75);
+ const RAG_THRESHOLD_OK = Number(Deno.env.get("RAG_THRESHOLD_OK") || 0.6);
++
++// Compatibilidade com variáveis de ambiente solicitadas na TASK (preferência para novas, fallback para existentes):
++// - RAG_GOOD_THRESHOLD (padrão 0.75)
++// - RAG_MEDIUM_THRESHOLD (padrão 0.60)
++// - RAG_TOP_K (padrão 3)
++const ENV_RAG_GOOD_THRESHOLD = Number(Deno.env.get("RAG_GOOD_THRESHOLD") ?? RAG_THRESHOLD_GOOD);
++const ENV_RAG_MEDIUM_THRESHOLD = Number(Deno.env.get("RAG_MEDIUM_THRESHOLD") ?? RAG_THRESHOLD_OK);
++const ENV_RAG_TOP_K = Number(Deno.env.get("RAG_TOP_K") ?? RAG_TOPK_DEFAULT);
+@@
+ async function fetchWebSearchSnippet(query: string, searchType: string): Promise<string> {
+   try {
+     const response = await fetch(`${supabaseUrl}/functions/v1/web-search`, {
+       method: "POST",
+       headers: {
+         Authorization: `Bearer ${supabaseKey}`,
+         "Content-Type": "application/json",
+       },
+       body: JSON.stringify({
+         query,
+         searchType: searchType === "imobiliario" ? "imoveis" : "general",
+         stream: false,
+       }),
+     });
+     if (!response.ok) return "";
+     const data = await response.json();
+     const text = data?.text ?? "";
+     return typeof text === "string" ? text : "";
+   } catch (_) {
+     return "";
+   }
+ }
++
++// retrieveInjectedContext: obtém snippets de RAG (pgvector) e, se necessário, complementa com WebSearch
++// Regras de decisão:
++// - Se max(similarity) ≥ ENV_RAG_GOOD_THRESHOLD → ragSufficient = true (usar topK snippets)
++// - Se ENV_RAG_MEDIUM_THRESHOLD ≤ max(similarity) < ENV_RAG_GOOD_THRESHOLD → ragUsed = true; ragSufficient = false
++// - Se max(similarity) < ENV_RAG_MEDIUM_THRESHOLD → acionar WebSearch (fallback), combinar resultados
++export async function retrieveInjectedContext(query: string): Promise<{
++  snippets: string[];
++  ragUsed: boolean;
++  ragSufficient: boolean;
++  scores: number[];
++}> {
++  // 1) Busca semântica local (RAG)
++  const topK = ENV_RAG_TOP_K;
++  const ragDocs = await semanticSearch(query, topK);
++  const scores = ragDocs.map(d => d.similarity || 0);
++  const maxScore = scores.length ? Math.max(...scores) : 0;
++
++  // Formata cada doc em "titulo + snippet"
++  const docSnippets = ragDocs.map((d, i) => {
++    const title = d.title || `Documento #${i + 1}`;
++    const body = (d.content || "").slice(0, 800);
++    return `${title}\n${body}`;
++  });
++
++  // 2) Decisão com thresholds (GOOD/MEDIUM)
++  if (maxScore >= ENV_RAG_GOOD_THRESHOLD) {
++    return {
++      snippets: docSnippets,
++      ragUsed: true,
++      ragSufficient: true,
++      scores,
++    };
++  }
++
++  if (maxScore >= ENV_RAG_MEDIUM_THRESHOLD) {
++    return {
++      snippets: docSnippets,
++      ragUsed: true,
++      ragSufficient: false,
++      scores,
++    };
++  }
++
++  // 3) Fallback WebSearch (server-side) quando RAG for insuficiente
++  const webText = await fetchWebSearchSnippet(query, "general");
++  const combined = docSnippets.concat(webText ? [webText] : []);
++  return {
++    snippets: combined,
++    ragUsed: false,
++    ragSufficient: false,
++    scores,
++  };
++}
+
+############################################
+# 03-orchestrator.patch
+############################################
+
+diff --git a/supabase/functions/smart-chat/index.ts b/supabase/functions/smart-chat/index.ts
+--- a/supabase/functions/smart-chat/index.ts
++++ b/supabase/functions/smart-chat/index.ts
+@@
+ async function callProviderStream(
+   provider: string,
+   messages: any[],
+   timeoutMs: number,
+ ): Promise<Response> {
+@@
+   }
+ }
++
++// ==================== New: Provider adapters (text mode) and Orchestrator ====================
++// Normaliza conteúdo para texto em pt-BR (o tom/idioma já é reforçado no system prompt)
++function normalizeTextPtBR(content: unknown): string {
++  if (typeof content === 'string') return content;
++  try { return JSON.stringify(content); } catch { return String(content ?? ''); }
++}
++
++type ProviderResult = { text: string; metadata: Record<string, unknown> };
++
++async function callGatewayJSON(model: string, messages: any[], timeoutMs: number): Promise<ProviderResult> {
++  const LOVABLE_API_KEY = Deno.env.get("LOVABLE_API_KEY");
++  if (!LOVABLE_API_KEY) throw new Error("LOVABLE_API_KEY is not configured");
++  const controller = new AbortController();
++  const id = setTimeout(() => controller.abort(), timeoutMs);
++  try {
++    const res = await fetch("https://ai.gateway.lovable.dev/v1/chat/completions", {
++      method: "POST",
++      headers: { Authorization: `Bearer ${LOVABLE_API_KEY}", "Content-Type": "application/json" },
++      body: JSON.stringify({ model, messages, stream: false }),
++      signal: controller.signal,
++    });
++    if (!res.ok) throw new Error(`Gateway error ${res.status}`);
++    const data = await res.json();
++    const text = normalizeTextPtBR(data?.choices?.[0]?.message?.content ?? "");
++    return { text, metadata: { status: res.status, model } };
++  } finally {
++    clearTimeout(id);
++  }
++}
++
++// Adaptadores por provedor (modo JSON - texto puro)
++async function callOpenAIText(messages: any[], timeoutMs: number): Promise<ProviderResult> {
++  const model = Deno.env.get("OPENAI_MODEL") || "openai/gpt-4o-mini";
++  return callGatewayJSON(model, messages, timeoutMs);
++}
++async function callClaudeText(messages: any[], timeoutMs: number): Promise<ProviderResult> {
++  const model = Deno.env.get("CLAUDE_MODEL") || "anthropic/claude-3-5-sonnet";
++  return callGatewayJSON(model, messages, timeoutMs);
++}
++async function callGeminiText(messages: any[], timeoutMs: number): Promise<ProviderResult> {
++  const model = Deno.env.get("GEMINI_MODEL") || "google/gemini-2.5-flash";
++  return callGatewayJSON(model, messages, timeoutMs);
++}
++
++// Orquestrador textual com timeout e retry 1x no primário
++export async function callProviderWithTimeout(
++  provider: string,
++  messages: any[],
++  timeoutMs: number,
++  retry = 1,
++): Promise<{ provider: string; text: string; metadata: Record<string, unknown> }> {
++  const adapters: Record<string, (m: any[], t: number) => Promise<ProviderResult>> = {
++    openai: callOpenAIText,
++    claude: callClaudeText,
++    gemini: callGeminiText,
++  };
++  const adapter = adapters[provider] || callGeminiText;
++  let lastErr: unknown = null;
++  for (let i = 0; i <= retry; i++) {
++    try {
++      const { text, metadata } = await adapter(messages, timeoutMs);
++      if (text && text.trim().length > 0) return { provider, text, metadata };
++      lastErr = new Error("Empty text");
++    } catch (e) {
++      lastErr = e;
++    }
++  }
++  throw lastErr ?? new Error("Provider failed");
++}
+
+############################################
+# 04-logs.patch
+############################################
+
+diff --git a/supabase/functions/smart-chat/index.ts b/supabase/functions/smart-chat/index.ts
+--- a/supabase/functions/smart-chat/index.ts
++++ b/supabase/functions/smart-chat/index.ts
+@@
+ async function logDecision(payload: Record<string, any>) {
+   try {
+     await supabase.from("ia_logs").insert([{ ...payload, created_at: new Date().toISOString() }]);
+   } catch (_) {
+     // ignore
+   }
+ }
++
++// Novo: logger com esquema mais rico pedido pela TASK
++// Tabela ia_logs (proposta):
++//   id uuid pk, created_at timestamptz default now(),
++//   question_preview text,
++//   provider text,
++//   providers_tried text[],
++//   rag_used boolean,
++//   rag_sufficient boolean,
++//   websearch_needed boolean,
++//   websearch_used boolean,
++//   scores numeric[],
++//   latency_ms int
++async function logIaDecision(payload: {
++  question_preview?: string;
++  provider?: string | null;
++  providers_tried?: string[] | null;
++  rag_used?: boolean;
++  rag_sufficient?: boolean;
++  websearch_needed?: boolean;
++  websearch_used?: boolean;
++  scores?: number[];
++  latency_ms?: number;
++}) {
++  try {
++    await supabase.from('ia_logs').insert([{ ...payload }]);
++  } catch (_) {
++    // best-effort
++  }
++}
+@@
+ serve(async (req: Request) => {
+   if (req.method === "OPTIONS") {
+     return new Response(null, { headers: corsHeaders });
+   }
+ 
+   try {
++    const startMs = Date.now();
+     const { messages, specialization = "general" } = await req.json();
+@@
+-    // RAG + web search snippets
++    // RAG + web search snippets
+     let ragUsed = false;
+     let webSearchUsed = false;
+     let similarityBest: number | null = null;
+     let ragDocs: RagDoc[] = [];
++    let ragSufficient = false;
++    let ragScores: number[] = [];
+@@
+-        if (ragDocs.length) {
++        if (ragDocs.length) {
+           ragUsed = true;
+           similarityBest = Math.max(...ragDocs.map((d) => d.similarity || 0));
++          ragScores = ragDocs.map((d) => d.similarity || 0);
++          ragSufficient = (similarityBest ?? 0) >= RAG_THRESHOLD_GOOD;
+         }
+       } catch (_) {}
+     }
++
++    // Log parcial após RAG
++    await logIaDecision({
++      question_preview: (messages?.filter((m: any)=>m.role==='user').pop()?.content || '').slice(0,120),
++      rag_used: ragUsed,
++      rag_sufficient: ragSufficient,
++      websearch_needed: searchAnalysis.needed,
++      websearch_used: false,
++      scores: ragScores,
++      latency_ms: Date.now() - startMs,
++    });
+@@
+-    if (searchAnalysis.needed && (!ragDocs.length || (similarityBest ?? 0) < RAG_THRESHOLD_OK)) {
++    if (searchAnalysis.needed && (!ragDocs.length || (similarityBest ?? 0) < RAG_THRESHOLD_OK)) {
+       webSnippet = await fetchWebSearchSnippet(lastUserMessage, specialization === "imobiliario" ? "imoveis" : "general");
+       if (webSnippet) webSearchUsed = true;
+     }
++
++    // Log parcial após fallback web-search (quando aplicado)
++    if (webSearchUsed) {
++      await logIaDecision({
++        question_preview: (messages?.filter((m: any)=>m.role==='user').pop()?.content || '').slice(0,120),
++        rag_used: ragUsed,
++        rag_sufficient: ragSufficient,
++        websearch_needed: searchAnalysis.needed,
++        websearch_used: true,
++        scores: ragScores,
++        latency_ms: Date.now() - startMs,
++      });
++    }
+@@
+-    let providerUsed = "";
++    let providerUsed = "";
+     let response: Response | null = null;
+     let attempt = 0;
+     const providers = PROVIDER_ORDER.length ? PROVIDER_ORDER : ["gemini"];
+     const adapters: Record<string, (msgs: any[], timeout: number) => Promise<Response>> = {
+       openai: callOpenAI,
+       claude: callClaude,
+       gemini: callGemini,
+     };
+-    const providersTried: string[] = [];
++    const providersTried: string[] = [];
+@@
+     if (!response || !response.ok) {
+@@
+     }
+ 
+-    // Determina se houve fallback (attempt_count > 1 indica que tentou outro provedor)
++    // Determina se houve fallback (attempt_count > 1 indica que tentou outro provedor)
+     const fallbackOccurred = attempt > 1 || (providersTried.length > 0 && providersTried[0] !== providerUsed);
+ 
+-    // Logs best-effort (fallback pode ser inferido via attempt_count > 1)
+-    logDecision({
+-      specialization,
+-      provider: providerUsed,
+-      rag_used: ragUsed,
+-      web_search_used: webSearchUsed,
+-      similarity_best: similarityBest,
+-      search_needed: searchAnalysis.needed,
+-      attempt_count: attempt,
+-    });
++    // Log final consolidado
++    await logIaDecision({
++      question_preview: lastUserMessage.slice(0,120),
++      provider: providerUsed,
++      providers_tried: providersTried,
++      rag_used: ragUsed,
++      rag_sufficient: ragSufficient,
++      websearch_needed: searchAnalysis.needed,
++      websearch_used: webSearchUsed,
++      scores: ragScores,
++      latency_ms: Date.now() - startMs,
++    });
+@@
+     const responseHeaders = {
+       ...corsHeaders,
+       "Content-Type": "text/event-stream",
+       "X-Search-Needed": searchAnalysis.needed.toString(),
+       "X-Search-Reason": encodeURIComponent(searchAnalysis.reason),
+       "X-RAG-Used": (ragUsed || webSearchUsed).toString(),
+       "X-Provider": providerUsed,
+       "X-Fallback": fallbackOccurred.toString(),
+     } as Record<string, string>;
+
+############################################
+# 05-tests.patch
+############################################
+
+diff --git a/run-smart-chat-tests.mjs b/run-smart-chat-tests.mjs
+new file mode 100644
+--- /dev/null
++++ b/run-smart-chat-tests.mjs
+@@
++#!/usr/bin/env node
++import 'dotenv/config';
++import fs from 'fs';
++import path from 'path';
++
++function parseArgs(argv) {
++  const args = {};
++  for (let i = 2; i < argv.length; i++) {
++    const a = argv[i];
++    if (!a.startsWith('--')) continue;
++    const [k, v] = a.split('=');
++    const key = k.replace(/^--/, '');
++    args[key] = v ?? argv[++i];
++  }
++  return args;
++}
++
++async function ensureFetch() {
++  if (typeof fetch !== 'undefined') return fetch;
++  const { default: nodeFetch } = await import('node-fetch');
++  return nodeFetch;
++}
++
++function sleep(ms) { return new Promise(r => setTimeout(r, ms)); }
++
++function preview(str, n = 200) {
++  const s = (str || '').toString();
++  return s.length > n ? s.slice(0, n) + '…' : s;
++}
++
++async function callSmartChat({ endpoint, key, fn = 'smart-chat', specialization = 'imobiliario', question }) {
++  const f = await ensureFetch();
++  const url = `${endpoint.replace(/\/$/, '')}/functions/v1/${fn}`;
++  const res = await f(url, {
++    method: 'POST',
++    headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },
++    body: JSON.stringify({ specialization, messages: [{ role: 'user', content: question }] }),
++  });
++  const headers = {
++    status: res.status,
++    'X-Search-Needed': res.headers.get('X-Search-Needed'),
++    'X-Provider': res.headers.get('X-Provider'),
++    'X-RAG-Used': res.headers.get('X-RAG-Used'),
++    'X-Fallback': res.headers.get('X-Fallback'),
++  };
++  // Read body as text (SSE compatible)
++  const bodyText = await res.text();
++  return { headers, bodyText };
++}
++
++async function fetchIaLogs({ endpoint, key, limit = 20 }) {
++  const f = await ensureFetch();
++  const url = `${endpoint.replace(/\/$/, '')}/rest/v1/ia_logs?select=created_at,question_preview,provider,rag_used,rag_sufficient,websearch_needed,websearch_used&order=created_at.desc&limit=${limit}`;
++  const res = await f(url, { headers: { apikey: key, Authorization: `Bearer ${key}` } });
++  if (!res.ok) return [];
++  return res.json();
++}
++
++function includesAny(text, keywords = []) {
++  const lower = (text || '').toLowerCase();
++  return keywords.some(k => lower.includes(k.toLowerCase()));
++}
++
++async function main() {
++  const args = parseArgs(process.argv);
++  const endpoint = args.endpoint || args.url || process.env.SUPABASE_URL;
++  const key = args.apikey || args.key || process.env.SUPABASE_SERVICE_ROLE_KEY;
++  const fn = args.function || 'smart-chat';
++  const spec = args.specialization || 'imobiliario';
++  const samplePath = args.sample || path.resolve('tests/sample-chats.json');
++  const outPath = path.resolve('tests/report.json');
++
++  if (!endpoint || !key) {
++    console.error('Usage: node run-smart-chat-tests.mjs --endpoint=https://<proj>.supabase.co --apikey=<SERVICE_ROLE_KEY> [--function=smart-chat|chat] [--specialization=imobiliario]');
++    process.exit(1);
++  }
++
++  if (!fs.existsSync(samplePath)) {
++    console.error(`Sample file not found: ${samplePath}`);
++    process.exit(1);
++  }
++
++  const samples = JSON.parse(fs.readFileSync(samplePath, 'utf-8'));
++  const results = [];
++
++  for (const tc of samples) {
++    const question = tc.question;
++    const expect = tc.expect || {};
++
++    let headers = {};
++    let bodyText = '';
++    let okHeaders = false;
++    let okTextIncludes = true; // default true if no keywords
++    let okLogRecorded = false;
++    let error = null;
++
++    try {
++      const call = await callSmartChat({ endpoint, key, fn, specialization: spec, question });
++      headers = call.headers;
++      bodyText = call.bodyText;
++
++      // Basic header checks
++      const searchNeeded = headers['X-Search-Needed'];
++      const provider = headers['X-Provider'];
++      okHeaders = provider != null; // at least a provider should be reported
++      if (typeof expect.searchNeeded === 'boolean') {
++        okHeaders = okHeaders && String(expect.searchNeeded) === String(searchNeeded);
++      }
++
++      if (Array.isArray(expect.keywords) && expect.keywords.length) {
++        okTextIncludes = includesAny(bodyText, expect.keywords);
++      }
++
++      // Give DB a moment to store logs
++      await sleep(800);
++      const logs = await fetchIaLogs({ endpoint, key, limit: 20 });
++      const found = logs.find(row => (row?.question_preview || '').length && question.includes(row.question_preview));
++      okLogRecorded = Boolean(found);
++    } catch (e) {
++      error = e.message || String(e);
++    }
++
++    const pass = okHeaders && okTextIncludes && okLogRecorded && !error;
++    results.push({
++      id: tc.id,
++      type: tc.type,
++      question,
++      headers,
++      textPreview: preview(bodyText, 300),
++      okHeaders,
++      okTextIncludes,
++      okLogRecorded,
++      error,
++      pass,
++    });
++  }
++
++  const summary = {
++    total: results.length,
++    passed: results.filter(r => r.pass).length,
++    failed: results.filter(r => !r.pass).length,
++    timestamp: new Date().toISOString(),
++  };
++
++  fs.mkdirSync(path.dirname(outPath), { recursive: true });
++  fs.writeFileSync(outPath, JSON.stringify({ summary, results }, null, 2));
++  console.log(`Done. Report saved to ${outPath}`);
++  console.log(summary);
++}
++
++main().catch((e) => { console.error(e); process.exit(1); });
+
+diff --git a/tests/sample-chats.json b/tests/sample-chats.json
+new file mode 100644
+--- /dev/null
++++ b/tests/sample-chats.json
+@@
++[
++  { "id": "ts-01", "type": "time-sensitive", "question": "Qual o preço médio do m² em São Paulo hoje?", "expect": { "searchNeeded": true, "keywords": ["R$", "m²", "São Paulo"] } },
++  { "id": "ts-02", "type": "time-sensitive", "question": "Quando será entregue o empreendimento Jardim Aurora em Curitiba?", "expect": { "searchNeeded": true, "keywords": ["🔎", "entregue", "Curitiba"] } },
++  { "id": "ts-03", "type": "time-sensitive", "question": "Há disponibilidade de apartamentos 2 quartos no bairro Moema?", "expect": { "searchNeeded": true, "keywords": ["disponibilidade", "apartamentos", "Moema"] } },
++  { "id": "ts-04", "type": "time-sensitive", "question": "Qual o valor do condomínio do Edifício Solar dos Ipês atualmente?", "expect": { "searchNeeded": true, "keywords": ["condomínio", "valor"] } },
++
++  { "id": "inf-01", "type": "informative", "question": "Explique o que é o sistema SAC no financiamento imobiliário.", "expect": { "searchNeeded": false, "keywords": ["parcelas", "amortização"] } },
++  { "id": "inf-02", "type": "informative", "question": "Como funciona o ITBI na compra de um imóvel?", "expect": { "searchNeeded": false, "keywords": ["imposto", "alíquota"] } },
++  { "id": "inf-03", "type": "informative", "question": "Qual a diferença entre matrícula e escritura?", "expect": { "searchNeeded": false, "keywords": ["cartório", "propriedade"] } },
++  { "id": "inf-04", "type": "informative", "question": "O que é FGTS e como usar na entrada de um imóvel?", "expect": { "searchNeeded": false, "keywords": ["entrada", "FGTS"] } },
++
++  { "id": "stress-01", "type": "stress", "question": "Quero um apê 2d/1s/1v por R$ 350.000 em SP, dá?", "expect": { "searchNeeded": true, "keywords": ["R$", "2d", "SP"] } },
++  { "id": "stress-02", "type": "stress", "question": "Compare m² médio 2022 vs 2025 em Belo Horizonte.", "expect": { "searchNeeded": true, "keywords": ["m²", "Belo Horizonte"] } },
++  { "id": "stress-03", "type": "stress", "question": "Calcule simulação: 420 mil, 20% entrada, 360 meses, taxa 10% a.a.", "expect": { "searchNeeded": false, "keywords": ["simulação", "arredondados"] } },
++  { "id": "stress-04", "type": "stress", "question": "Quando lança o condomínio Brisa do Mar em Recife?", "expect": { "searchNeeded": true, "keywords": ["lança", "Recife"] } }
++]
+
+diff --git a/README.md b/README.md
+--- a/README.md
++++ b/README.md
+@@
+ ## How can I deploy this project?
+@@
+ Read more here: [Setting up a custom domain](https://docs.lovable.dev/features/custom-domain#custom-domain)
++
++## Smart Chat tests
++
++Use the automated test runner to compare behavior and basic headers/logging:
++
++```
++node run-smart-chat-tests.mjs --endpoint="https://<your-project>.supabase.co" --apikey="<SERVICE_ROLE_KEY>" --function=smart-chat --specialization=imobiliario
++```
++
++Outputs JSON report to `tests/report.json`.

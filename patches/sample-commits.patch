@@ -1,0 +1,11 @@
+diff --git a/docs/migration-commits.txt b/docs/migration-commits.txt
+new file mode 100644
+--- /dev/null
++++ b/docs/migration-commits.txt
+@@
++chore(sql): setup kb_documents, match_documents e ia_logs (pgvector)
++feat(smart-chat): heurística needsWebSearch + prompt builder sanitizado
++feat(rag): createEmbedding, semanticSearch, retrieveInjectedContext + thresholds
++feat(orchestrator): adapters openai/claude/gemini e fallback com timeout/retry
++feat(logging): logIaDecision e headers X-Provider/X-Fallback
++test: runner run-smart-chat-tests e samples
