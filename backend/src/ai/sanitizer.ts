@@ -1,34 +1,52 @@
 export interface SanitizeOptions { noEmojis?: boolean }
 
 export function sanitize(text: string, opts?: SanitizeOptions): string {
-  let out = text || '';
-  // Convert markdown headings to plain lines (keep content)
-  out = out.replace(/^[ \t]*#{1,6}[ \t]*([^\n]+)\s*$/gm, '$1');
-  // Normalize bullets '*' and '•' at start of line to '- '
-  out = out.replace(/^\s*\*\s+/gm, '- ');
-  out = out.replace(/^\s*•\s+/gm, '- ');
-  // Remove all remaining asterisks
-  out = out.replace(/\*/g, '');
-  // Canonicalize search result bullets: "- 1. [Title](URL)" or "- [Title](URL)" → "- Title — [link](URL)"
-  out = out.replace(/^\s*-\s*(?:\d+\.\s*)?\[([^\]]+)\]\((https?:\/\/[^)]+)\)\s*$/gm, (_m, t, u) => `- ${t} — [link](${u})`);
-  // Collapse duplicate "Resultados de pesquisa" headings, keep first and normalize label
-  {
-    const lines = out.split(/\r?\n/);
-    let found = false;
-    for (let i = 0; i < lines.length; i++) {
-      const raw = lines[i] || '';
-      const normalized = raw.replace(/^[ \t]*#{1,6}[ \t]*/, '').trim().toLowerCase();
-      if (normalized.startsWith('resultados de pesquisa')) {
-        if (!found) {
-          lines[i] = 'Resultados de pesquisa:';
-          found = true;
-        } else {
-          lines[i] = '';
-        }
+  const rawText = text || '';
+  const lines = rawText.split(/\r?\n/);
+  let inCodeBlock = false;
+  const outLines: string[] = [];
+  let foundSourcesHeading = false;
+
+  for (let i = 0; i < lines.length; i++) {
+    let line = lines[i] || '';
+
+    if (/^\s*```/.test(line)) {
+      inCodeBlock = !inCodeBlock;
+      outLines.push(line);
+      continue;
+    }
+
+    if (inCodeBlock) {
+      outLines.push(line);
+      continue;
+    }
+
+    // Convert markdown headings to plain lines (keep content)
+    line = line.replace(/^[ \t]*#{1,6}[ \t]*([^\n]+)\s*$/g, '$1');
+
+    // Normalize bullets '*' and '•' at start of line to '- '
+    line = line.replace(/^\s*\*\s+/g, '- ');
+    line = line.replace(/^\s*•\s+/g, '- ');
+
+    // Canonicalize search result bullets: "- 1. [Title](URL)" or "- [Title](URL)" → "- Title — [link](URL)"
+    line = line.replace(/^\s*-\s*(?:\d+\.\s*)?\[([^\]]+)\]\((https?:\/\/[^)]+)\)\s*$/g, (_m, t, u) => `- ${t} — [link](${u})`);
+
+    // Collapse duplicate "Resultados de pesquisa" headings, keep first and normalize label
+    const normalized = line.replace(/^[ \t]*#{1,6}[ \t]*/, '').trim().toLowerCase();
+    if (normalized.startsWith('resultados de pesquisa')) {
+      if (!foundSourcesHeading) {
+        line = 'Resultados de pesquisa:';
+        foundSourcesHeading = true;
+      } else {
+        line = '';
       }
     }
-    out = lines.join('\n');
+
+    outLines.push(line);
   }
+
+  let out = outLines.join('\n');
+
   // Compact excess blank lines
   out = out.replace(/\n{3,}/g, '\n\n');
   // Optionally strip emojis if preferences require

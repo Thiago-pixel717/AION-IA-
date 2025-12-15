@@ -42,6 +42,7 @@ export default async function chatRoutes(app: FastifyInstance) {
       const body: any = await req.body;
       const messages = Array.isArray(body?.messages) ? body.messages : [];
       const specialization = body?.specialization || 'general';
+      const isImobiliario = specialization === 'imobiliario';
       const sessionId = body?.sessionId || `sess-${Date.now()}`;
 
       if (!messages.length) {
@@ -193,22 +194,30 @@ export default async function chatRoutes(app: FastifyInstance) {
           if (sourcesSection) { try { req.log.info({ hasSources: true }, 'backend.sources_detected'); } catch {} }
 
           let shaped = mainBody;
-          if (ENABLE_RESPONSE_SHAPER) {
+          const hasStructuredMarkdown =
+            /```/.test(mainBody) ||
+            /(?:^|\n)\s*[-*•]\s+/.test(mainBody) ||
+            /(?:^|\n)\s*\d+\.\s+/.test(mainBody) ||
+            /\n\s*\n/.test(mainBody);
+
+          if (ENABLE_RESPONSE_SHAPER && !isImobiliario && !hasStructuredMarkdown) {
             const wantsDetailed = /passo a passo|em detalhes|detalhado/i.test(lastUser);
             shaped = shapeResponse({ intention, text: mainBody, wantsDetailed }, { noEmojis: !ALLOW_EMOJIS });
           }
           finalText = sourcesSection ? `${shaped}\n\n${sourcesSection}` : shaped;
           // Always sanitize at the end to canonicalize bullets/links
-          if (ENABLE_SANITIZER || ENABLE_RESPONSE_SHAPER) {
+          if ((ENABLE_SANITIZER || ENABLE_RESPONSE_SHAPER) && !isImobiliario) {
             finalText = sanitize(finalText, { noEmojis: !ALLOW_EMOJIS });
           }
           // Evitar contradição: se não confirmou, não sugerir links não-oficiais
           const contradictory = /não consegui confirmar/i.test(finalText);
           if (contradictory) {
             const isUSPresidentQ = /presidente\s+dos\s+estados\s+unidos|president\s+of\s+the\s+united\s+states|\beua\b|\busa\b/i.test(lastUser);
-            const allowed = isUSPresidentQ
-              ? ['whitehouse.gov','wikipedia.org','britannica.com','usembassy.gov','state.gov']
-              : ['sp.gov.br','tse.jus.br','ibge.gov.br','wikipedia.org','g1.globo.com','uol.com.br','folha.uol.com.br','estadao.com.br'];
+            const allowed = isImobiliario
+              ? ['imobiliariasozo.com.br','vivareal.com.br','olx.com.br','lopes.com.br','orulo.com.br','imovelweb.com.br','zapimoveis.com.br']
+              : (isUSPresidentQ
+                ? ['whitehouse.gov','wikipedia.org','britannica.com','usembassy.gov','state.gov']
+                : ['sp.gov.br','tse.jus.br','ibge.gov.br','wikipedia.org','g1.globo.com','uol.com.br','folha.uol.com.br','estadao.com.br']);
             const resFilt = filterSourcesSection(finalText, allowed);
             finalText = resFilt.text;
             if (resFilt.dropped) { try { req.log.info({ kept: resFilt.kept, dropped: resFilt.dropped, isUSPresidentQ }, 'backend.sources_filtered'); } catch {} }
@@ -216,7 +225,7 @@ export default async function chatRoutes(app: FastifyInstance) {
           try { req.log.info({ excerpt: finalText.slice(0, 300) }, 'backend.final_reply'); } catch {}
         } catch (err) {
           req.log.warn({ err }, 'responseShaper failed');
-          if (ENABLE_SANITIZER) {
+          if (ENABLE_SANITIZER && !isImobiliario) {
             finalText = sanitize(rawReply, { noEmojis: !ALLOW_EMOJIS });
           } else {
             finalText = rawReply;

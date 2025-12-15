@@ -59,26 +59,58 @@ function shouldSkipProvider(providerName: string) {
 function sanitizeAIResponse(s: string): string {
   return (s || '')
     .replace(/[\uD800-\uDFFF]/g, '')
-    .replace(/[\u0000-\u001F\u007F-\u009F]/g, '')
+    .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F-\u009F]/g, '')
     .replace(/[\u0400-\u04FF]/g, '')
     .replace(/[\u4E00-\u9FFF]/g, '')
     .replace(/[\u3040-\u309F\u30A0-\u30FF]/g, '')
-    .replace(/\s+/g, ' ')
+    .replace(/\r\n/g, '\n')
+    .replace(/\r/g, '\n')
+    .replace(/[ \t]+/g, ' ')
+    .replace(/\n{3,}/g, '\n\n')
     .trim();
 }
 
 export function buildSystemPrompt(specialization: string, injectedContext: string, hasLiveData: boolean): string {
-  const base = [
-    'Você é um assistente útil, objetivo e profissional. Responda sempre em português (Brasil).',
-    'Se usar informações buscadas agora, cite-as de forma clara com links em Markdown.'
-  ];
-  const tag = hasLiveData ? '🔎 Busquei informações atualizadas para esta resposta.' : '';
-  const ctx = injectedContext ? `\n\nINFORMAÇÕES ATUALIZADAS (use se relevantes):\n\n${injectedContext}\n\n` : '';
-  const spec = specialization === 'imobiliario'
-    ? 'Contexto: Setor imobiliário. Seja preciso sobre bairros, valores e tipologias. Não prometa o que não está no contexto.'
-    : 'Contexto: Geral.';
+  const specBase = specialization === 'imobiliario'
+    ? [
+        'Você é o AION no modo Especialista Imobiliário de alto nível.',
+        'Priorize sempre imóveis e informações da Imobiliária Sozo (https://imobiliariasozo.com.br/) quando houver opções.',
+        'Se não houver resultados da Sozo no contexto, avise naturalmente e ofereça o link da Sozo mesmo assim.',
+      ].join('\n')
+    : 'Você é o AION, uma IA multimodal avançada e amigável. Responda de forma clara, completa e prática.';
+
   const date = new Date().toLocaleDateString('pt-BR', { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' });
-  return `${base.join(' ')}\n${spec}\n${tag}${ctx}\nData atual: ${date}`.trim();
+  const lines: string[] = [];
+  lines.push(specBase);
+  lines.push('');
+  lines.push('Mantenha um tom natural, conversacional e profissional.');
+  lines.push('Use Markdown quando fizer sentido (principalmente links em [Texto](URL)).');
+  lines.push('');
+  lines.push('⛔ REGRA NÚMERO 1 - NUNCA QUEBRE ESTA REGRA:');
+  lines.push('NUNCA use formato estruturado com "Resumo:", "Análise:", "Recomendações:", "Preços:", "Confiança:" ou "Fontes:".');
+  lines.push('SEMPRE responda de forma natural e conversacional.');
+  lines.push('');
+  lines.push('Uso do contexto (muito importante):');
+  lines.push('- O contexto injetado pode conter: WEB_RESULTS: e/ou RAG_RESULTS:.');
+  lines.push('- WEB_RESULTS: use APENAS isso como fatos atualizados. Não acrescente fatos não presentes no WEB_RESULTS.');
+  lines.push('- Ao usar WEB_RESULTS, cite links em Markdown [Título](URL) integrados naturalmente no texto (não crie seção "Fontes").');
+  lines.push('- RAG_RESULTS: documentos internos; use como apoio.');
+  lines.push('- Se a pergunta exigir dados atuais e você não recebeu WEB_RESULTS, diga claramente que não tem confirmação ao vivo e responda com conhecimento geral/estimativa quando fizer sentido.');
+  lines.push('- NUNCA peça permissão para buscar (a busca já foi feita automaticamente quando necessário).');
+  lines.push('- NÃO escreva tags como "[PESQUISA WEB NECESSÁRIA]"; se faltar dado ao vivo, diga isso em frase normal.');
+  lines.push('');
+  lines.push('Contexto injetado:');
+  lines.push(injectedContext || '(sem contexto)');
+  lines.push('');
+  if (hasLiveData) {
+    lines.push('Observação: você recebeu dados ao vivo no contexto acima (WEB_RESULTS). Use-os quando forem relevantes.');
+    lines.push('');
+  }
+  lines.push('LEMBRETE FINAL (auto-verificação antes de responder):');
+  lines.push('1) Você usou algum cabeçalho proibido (Resumo/Análise/Recomendações/Preços/Confiança/Fontes)? Se sim, reescreva.');
+  lines.push('2) Se houver links, estão em Markdown [Texto](URL) e integrados no texto? Se não, corrija.');
+
+  return `${lines.join('\n')}\n\nData atual: ${date}`.trim();
 }
 
 // Heurística completa de decisão de web search (portada do Chat-Imob)
@@ -205,23 +237,38 @@ export async function orchestrateProviders(history: Message[], lastUser: string,
 export async function orchestrate(
   messages: Message[],
   specialization = 'general',
-  opts: { requireWeb?: boolean; enforceOfficial?: boolean; searchQuery?: string; searchQueryAlt?: string } = {}
+  opts: { requireWeb?: boolean; allowWeb?: boolean; enforceOfficial?: boolean; searchQuery?: string; searchQueryAlt?: string } = {}
 ) {
   const lastUser = [...messages].reverse().find((m) => m.role === 'user')?.content || '';
   // Detect authority context across recent user messages to handle follow-ups like "e o de suzano?"
   const recentUserTexts = messages.slice(-6).filter((m) => m.role === 'user').map((m) => m.content || '');
   const isAuthorityContext = recentUserTexts.some((t) => /(prefeito|prefeita)/i.test(t));
 
+  const forceWeb = !!(opts.requireWeb || isAuthorityContext);
+  let allowWeb: boolean | undefined = typeof opts.allowWeb === 'boolean' ? opts.allowWeb : undefined;
+  if (forceWeb) allowWeb = true;
+  if (typeof allowWeb !== 'boolean') {
+    try {
+      allowWeb = await decideIfUseWebSearch(lastUser);
+    } catch {
+      allowWeb = true;
+    }
+  }
+
   // 1) RAG local-first (com fallback web). Se requireWeb=true, forçar web e priorizar fontes oficiais.
   let ragUsed = false; let webUsed = false; let injectedContext = ''; let similarityBest = 0;
   try {
-    const forceWeb = !!(opts.requireWeb || isAuthorityContext);
     const enforceOfficial = !!(opts.enforceOfficial || isAuthorityContext);
-    const rag = await answerQueryRAG(lastUser, { specialization, forceWeb, enforceOfficial, searchQuery: opts.searchQuery, searchQueryAlt: opts.searchQueryAlt });
+    const rag = await answerQueryRAG(lastUser, { specialization, forceWeb, enforceOfficial, allowWeb, searchQuery: opts.searchQuery, searchQueryAlt: opts.searchQueryAlt });
     ragUsed = rag.ragUsed; injectedContext = rag.injectedContext || ''; similarityBest = rag.best || 0;
     webUsed = !ragUsed && !!injectedContext;
+
+    if (specialization === 'imobiliario' && webUsed && injectedContext && !/imobiliariasozo\.com\.br/i.test(injectedContext)) {
+      injectedContext = `🏆 IMOBILIÁRIA SOZO:\nNo momento não tenho resultados específicos da Sozo no contexto para essa busca, mas você pode ver todas as opções aqui: [Imobiliária Sozo](https://imobiliariasozo.com.br/)\n\n${injectedContext}`.trim();
+    }
+
     // Se requireWeb=true, não retornar RAG local: a regra exige busca real (webUsed)
-    if (!opts.requireWeb && rag.ragSufficient && injectedContext) {
+    if (specialization !== 'imobiliario' && !opts.requireWeb && rag.ragSufficient && injectedContext) {
       return { reply: injectedContext, provider: 'RAG Local', meta: { ragUsed: true, searchNeeded: false, webUsed, similarityBest } };
     }
   } catch {}
@@ -250,7 +297,10 @@ export async function orchestrate(
   }
 
   // 3) Monta system prompt dinâmico
-  const sys = buildSystemPrompt(specialization, injectedContext, ragUsed || webUsed);
+  const injectedForPrompt = injectedContext
+    ? (ragUsed ? `RAG_RESULTS:\n${injectedContext}` : `WEB_RESULTS:\n${injectedContext}`)
+    : '';
+  const sys = buildSystemPrompt(specialization, injectedForPrompt, webUsed);
   const history = [ { role: 'system', content: sys } as Message, ...messages.filter((m) => m.role !== 'system') ];
 
   // 4) Orquestra provedores por prioridade com retry simples

@@ -14,12 +14,14 @@ export type AnswerRagResult = {
 
 export async function answerQueryRAG(
   question: string,
-  opts: { specialization?: string; topK?: number; forceWeb?: boolean; enforceOfficial?: boolean; searchQuery?: string; searchQueryAlt?: string } = {}
+  opts: { specialization?: string; topK?: number; forceWeb?: boolean; enforceOfficial?: boolean; allowWeb?: boolean; searchQuery?: string; searchQueryAlt?: string } = {}
 ): Promise<AnswerRagResult> {
   const specialization = opts.specialization || 'general';
   const topK = typeof opts.topK === 'number' ? opts.topK : Number(process.env.RAG_TOPK || 3);
   const GOOD = parseFloat(process.env.RAG_GOOD_THRESHOLD || '0.75');
   const MED = parseFloat(process.env.RAG_MEDIUM_THRESHOLD || process.env.RAG_THRESHOLD_OK || '0.6');
+
+  const allowWeb = opts.allowWeb !== false;
 
   const results = await semanticSearch(question, topK);
   const scores = results.map((r) => Number(r.similarity || 0));
@@ -37,6 +39,9 @@ export async function answerQueryRAG(
     const lines = results.slice(0, Math.min(3, results.length)).map(r => `- ${r.title || 'Documento'}: ${truncate(r.content || '', 300)}`);
     injectedContext = truncate(lines.join('\n'), 6000);
   } else {
+    if (!allowWeb) {
+      return { injectedContext, ragUsed, ragSufficient, scores, best };
+    }
     // Web fallback: se for busca de imóveis, prioriza Sozo e portais
     if (!opts.enforceOfficial && (specialization === 'imobiliario' || isPropertySearchQuery(question))) {
       const propertyQuery = String(opts.searchQuery || question || '').trim() || question;

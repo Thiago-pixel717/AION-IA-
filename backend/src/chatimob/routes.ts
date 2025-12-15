@@ -1,5 +1,5 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
-import { orchestrate } from './orchestrator/index';
+import { decideIfUseWebSearch, orchestrate } from './orchestrator/index';
 import * as v1 from './orchestrator/v1/index';
 import { getMetricsSnapshot } from './lib/metrics';
 import { getCacheStats, clearCache } from './lib/response-cache';
@@ -32,17 +32,21 @@ export default async function routes(app: FastifyInstance) {
       // Enforce AION priority over legacy: if needsWeb true, require real web
       const backendAi = (body?.metadata && body.metadata.backendAi) ? body.metadata.backendAi : null;
       const requireWeb = !!(backendAi?.intention?.needsWeb ?? intention.needsWeb);
+      let allowWeb = requireWeb;
+      try {
+        allowWeb = allowWeb || (await decideIfUseWebSearch(lastUser));
+      } catch {}
       const enforceOfficial = !!(backendAi?.smartRouting?.enforceOfficial || intention.type === 'autoridade');
       let searchQuery = typeof backendAi?.refinedQuery === 'string' ? backendAi.refinedQuery : undefined;
       let searchQueryAlt = typeof backendAi?.refinedQueryAlt === 'string' ? backendAi.refinedQueryAlt : undefined;
-      if (requireWeb && (!searchQuery || !searchQueryAlt)) {
+      if (allowWeb && (!searchQuery || !searchQueryAlt)) {
         try {
           const out = refineQuery({ userText: lastUser, historyCity: body?.metadata?.historyCity || undefined, intention: { type: backendAi?.intention?.type || intention.type } });
           if (!searchQuery) searchQuery = out.refined;
           if (!searchQueryAlt) searchQueryAlt = out.alt;
         } catch {}
       }
-      const res = await orchestrate(messages, specialization, { requireWeb, enforceOfficial, searchQuery, searchQueryAlt });
+      const res = await orchestrate(messages, specialization, { requireWeb, allowWeb, enforceOfficial, searchQuery, searchQueryAlt });
       const tookMs = Date.now() - t0;
       return reply.code(200).send({ ok: true, result: { ...res, meta: { ...(res.meta || {}), tookMs, decision: { intent: intentOut, needsWeb: requireWeb, routingHint: { route: routing.route, providerOrder: providersNorm } } } } });
     } catch (e: any) {
@@ -75,9 +79,12 @@ export default async function routes(app: FastifyInstance) {
   // Test Gemini funnel: cycles GEMINI_API_KEY_1..4 then GEMINI_API_KEY
   app.get('/test-gemini', async (_req, reply) => {
     try {
-      const history = [{ role: 'user', content: 'Responda somente OK.' }];
-      const { text, selectedKeyIndex } = await callGeminiWithRotation({ modelName: 'gemini-2.0-flash', history: [{ role: 'user', parts: [{ text: 'Responda somente OK.' }] } as any], system: '', timeoutMs: 8000 });
-      return reply.code(200).send({ ok: true, model: 'gemini-2.0-flash', selectedKeyIndex, excerpt: String(text).slice(0, 200) });
+      const { text, selectedKeyIndex, selectedModel } = await callGeminiWithRotation({
+        modelName: 'gemini-2.0-flash',
+        history: [{ role: 'user', parts: [{ text: 'Responda somente OK.' }] }] as any,
+        timeoutMs: 8000
+      });
+      return reply.code(200).send({ ok: true, model: selectedModel || 'gemini-2.0-flash', selectedKeyIndex, excerpt: String(text).slice(0, 200) });
     } catch (e: any) {
       return reply.code(500).send({ ok: false, error: e?.message || 'gemini_failed' });
     }
@@ -88,7 +95,8 @@ export default async function routes(app: FastifyInstance) {
     try {
       const q = String(req.query?.q || 'prefeito suzano 2025');
       const { items, used } = await googleCustomSearchDebug(q, { timeoutMs: 8000, max: 5 });
-      return reply.code(200).send({ ok: true, query: q, used, count: items.length, items });
+      const usedKeyIndex = typeof used?.keyIndex === 'number' ? used.keyIndex : null;
+      return reply.code(200).send({ ok: true, query: q, usedKeyIndex, count: items.length, items });
     } catch (e: any) {
       return reply.code(500).send({ ok: false, error: e?.message || 'search_failed' });
     }

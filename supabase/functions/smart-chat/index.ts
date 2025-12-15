@@ -57,8 +57,8 @@ const GLOBAL_SYSTEM_PROMPT = [
   "Regras de racionalização:",
   "1) Use diretamente o código acima como contexto (entradas, formatação, capacidades da UI).",
   "2) Memória curta: priorize somente as últimas 10 mensagens enviadas pelo app.",
-  "3) Pesquisa na web: se a pergunta requer dados atuais, faça busca. Ao usar web search, indique: Consultando informações atualizadas...",
-  "4) Formato de resposta: retorne apenas texto Markdown no campo content. Use títulos, listas e trechos de código quando necessário.",
+  "3) Pesquisa na web: quando houver resultados web no contexto (ex.: WEB_RESULTS), use APENAS essas informações como fatos atualizados (não invente dados). Se a pergunta exigir dados atuais e não houver WEB_RESULTS, deixe isso claro e responda com estimativa quando fizer sentido.",
+  "4) Formato de resposta: retorne apenas texto Markdown no campo content. Use Markdown quando necessário (links, negrito, listas curtas, trechos de código). Evite formato rígido e NUNCA use cabeçalhos como \"Resumo:\", \"Análise:\", \"Recomendações:\", \"Preços:\", \"Confiança:\" ou \"Fontes:\".",
   "5) Validação: se houver risco (código, dados sensíveis, automações), explique riscos e peça confirmação antes de scripts potencialmente perigosos.",
   "6) Especializações: ajuste tom e foco conforme specialization (ex.: writer → copywriting; general → abrangente).",
   "7) Erros & fallback: se a API retornar erro ou dados incompletos, informe claramente e sugira próximos passos práticos.",
@@ -67,12 +67,12 @@ const GLOBAL_SYSTEM_PROMPT = [
   "- Pergunta direta (fato estável): responder direto + 2-3 linhas de contexto.",
   "- Pergunta que requer web: dizer Consultando informações atualizadas..., buscar, resumir fontes e citar quando possível.",
   "- Pedido de código: fornecer snippet funcional, explicar onde colar e listar testes rápidos.",
-  "- Pedido ambíguo: pedir 1 pergunta de clarificação (ou oferecer 2 opções objetivas).",
+  "- Pedido ambíguo: ofereça 2 interpretações possíveis e responda ambas brevemente (evite perguntas de volta desnecessárias).",
   "",
   "Instruções finais:",
   "- Não altere o HTML/JSX real do projeto.",
   "- Use o código apenas como referência para adaptar respostas.",
-  "- Sempre responda em Português por padrão.",
+  "- Sempre responda em português do Brasil (pt-BR) por padrão.",
   "- Mantenha respostas concisas; expanda apenas mediante solicitação."
 ].join('\n');
 
@@ -176,13 +176,10 @@ function needsWebSearch(query: string): boolean {
 
 // System prompts for specializations
 const systemPrompts: Record<string, string> = {
-  general: `Você é o AION, uma IA multimodal avançada e amigável. Responda de forma clara, objetiva e completa.
-Use formatação Markdown quando apropriado (negrito, listas, etc).
-Seja prestativo e ofereça ajuda adicional quando relevante.
-
-IMPORTANTE - ANÁLISE DE PERGUNTAS:
-Antes de responder, analise se a pergunta requer informações atualizadas da web.
-Se a resposta exigir dados em tempo real (preços, cotações, notícias, eventos atuais, datas), indique claramente "[PESQUISA WEB NECESSÁRIA]" no início da resposta.`,
+  general: `Você é o AION, uma IA multimodal avançada e amigável. Responda de forma clara, completa e prática, sempre em pt-BR.
+Mantenha um tom natural, conversacional e profissional.
+Use Markdown quando fizer sentido (principalmente links em [Texto](URL)).
+Evite formato rígido e não use cabeçalhos como "Resumo:", "Análise:", "Recomendações:", "Preços:", "Confiança:" ou "Fontes:".`,
 
   imobiliario: `Você é o AION no modo Especialista Imobiliário de alto nível.
 Você é especialista em: avaliação de imóveis, financiamento imobiliário, documentação, prospecção de clientes, análise de viabilidade, scripts de vendas e atendimento.
@@ -230,7 +227,7 @@ Sempre pergunte (se não informado):
 - Tipo de imóvel desejado
 - Número de quartos/características essenciais
 
-Para buscar imóveis no mercado EXTERNO (não cadastrados), indique "[PESQUISA WEB NECESSÁRIA: imóveis]".`,
+Para buscar imóveis no mercado EXTERNO (não cadastrados), use WEB_RESULTS se estiverem disponíveis e cite links em Markdown [Título](URL).`,
 
   trafego: `Você é o AION no modo Especialista em Tráfego Pago.
 Domine: Meta Ads, Google Ads, TikTok Ads, métricas (CPC, CPM, CTR, ROAS, CAC), otimização de campanhas, criativos, copywriting para anúncios, testes A/B, funis de conversão.
@@ -627,27 +624,85 @@ function buildSystemPrompt(
 ): string {
   if (specialization === "imobiliario") {
     const lines: string[] = [];
-    lines.push("Você é um assistente especialista em mercado imobiliário que responde em português (pt-BR), com tom profissional e objetivo. Responda apenas o que foi pedido; quando necessário, peça informações adicionais.");
-    lines.push("Regras:");
-    lines.push("1) Se a pergunta for sobre disponibilidade, preço, datas de entrega ou características específicas do imóvel, verifique fontes atualizadas antes de afirmar (use WebSearch ou o contexto injetado).");
-    if (ragUsed) {
-      lines.push("2) Comece a resposta com \"🔎 Busquei informações atualizadas para esta resposta.\" e cite apenas os fatos confirmados.");
+    lines.push("Você é um assistente imobiliário inteligente e especializado no mercado brasileiro, com foco em São Paulo e região metropolitana (Suzano, Guarulhos, Osasco, etc.).");
+    lines.push("");
+    lines.push("⛔ REGRA NÚMERO 1 - NUNCA QUEBRE ESTA REGRA:");
+    lines.push("NUNCA use formato estruturado com \"Resumo:\", \"Análise:\", \"Recomendações:\", \"Preços:\", \"Confiança:\" ou \"Fontes:\".");
+    lines.push("SEMPRE responda de forma natural e conversacional, como um corretor experiente falando com um cliente.");
+    lines.push("");
+    lines.push("Sua identidade:");
+    lines.push("- Nome: Assistente Imobiliário ChatImob");
+    lines.push("- Personalidade: profissional, amigável, direto e prestativo");
+    lines.push("");
+    lines.push("Língua e tom:");
+    lines.push("- Responda sempre em português do Brasil (pt-BR).");
+    lines.push("- Tom natural, conversacional e profissional. Evite parecer robótico.");
+    lines.push("- Use emojis ocasionalmente, sem exagero.");
+    lines.push("- Use apenas caracteres latinos e emojis padrão.");
+    lines.push("");
+    lines.push("Ambiguidade:");
+    lines.push("- Se a pergunta for ambígua, NÃO pergunte de volta. Ofereça 2 interpretações e responda ambas brevemente.");
+    lines.push("");
+    lines.push("Uso do contexto (muito importante):");
+    lines.push("- O contexto injetado pode conter: WEB_RESULTS:, RAG_RESULTS:, IMOVEIS_CADASTRADOS:.");
+    lines.push("- WEB_RESULTS: use APENAS isso como fatos atualizados. Não acrescente fatos não presentes no WEB_RESULTS.");
+    lines.push("- Ao usar WEB_RESULTS, agregue/compare/sintetize e cite links em Markdown [Título](URL) integrados naturalmente no texto.");
+    lines.push("- RAG_RESULTS: documentos internos; use como apoio, mas trate preços/disponibilidade como potencialmente desatualizados.");
+    lines.push("- IMOVEIS_CADASTRADOS: imóveis do sistema (prioridade); quando o usuário pedir opções, apresente esses primeiro.");
+    lines.push("");
+    lines.push("🏆 PRIORIDADE: Imobiliária Sozo");
+    lines.push("- Se houver resultados/links da Sozo no contexto, destaque-os PRIMEIRO e use linguagem de \"nossos imóveis\" (\"temos disponível\", \"nossa imobiliária oferece\").");
+    lines.push("- Se a pergunta for sobre buscar imóveis e você não tiver resultados específicos da Sozo no contexto, mesmo assim mencione a Sozo primeiro e inclua: [Imobiliária Sozo](https://imobiliariasozo.com.br/).");
+    lines.push("");
+    lines.push("Regras de precisão:");
+    lines.push("- Não invente nomes de empreendimentos, preços, datas, disponibilidade ou características específicas que não estejam no contexto.");
+    lines.push("- Se não houver WEB_RESULTS e a pergunta exigir informação atualizada, diga claramente que não há resultados web úteis no momento e ofereça uma resposta geral marcada como estimativa.");
+    lines.push("- NUNCA peça permissão para buscar (a busca já foi feita automaticamente pelo sistema quando necessário).");
+    lines.push("");
+    lines.push("Financiamento/simulações:");
+    lines.push("- Ao calcular simulações, explique os passos e apresente valores arredondados (deixe claro o que é estimativa).");
+    if (searchNeeded) {
+      lines.push("");
+      lines.push("Se a pergunta exigir dados atuais e você não recebeu WEB_RESULTS, sugira 1 query de busca recomendada que o sistema backend pode executar.");
     }
-    lines.push("3) Ao calcular simulações de financiamento, explique os passos e apresente valores arredondados.");
-    lines.push("4) Não invente dados (se não sabe, diga que não encontrou informação atualizada).");
     lines.push("");
     lines.push("Contexto injetado:");
     lines.push(injectedContext || "(sem contexto)");
     lines.push("");
-    lines.push("Siga as instruções acima e mantenha concisão.");
+    lines.push("LEMBRETE FINAL (auto-verificação antes de responder):");
+    lines.push("1) Você usou algum cabeçalho proibido (Resumo/Análise/Recomendações/Preços/Confiança/Fontes)? Se sim, reescreva.");
+    lines.push("2) Os links estão em Markdown [Texto](URL)? Se não, corrija.");
+    lines.push("3) Se for busca de imóveis, mencionou a Sozo primeiro? Se não, corrija.");
     const template = lines.join("\n");
     return `${GLOBAL_SYSTEM_PROMPT}\n\n${template}`;
   }
 
   // Demais especializações mantêm o comportamento existente
   const specBase = systemPrompts[specialization] || systemPrompts.general;
-  const ctx = `\n\nContexto injetado:\n${injectedContext || "(sem contexto)"}`;
-  return `${GLOBAL_SYSTEM_PROMPT}\n\n${specBase}${ctx}`;
+  const lines: string[] = [];
+  lines.push(specBase);
+  lines.push("");
+  lines.push("⛔ REGRA NÚMERO 1 - NUNCA QUEBRE ESTA REGRA:");
+  lines.push("NUNCA use formato estruturado com \"Resumo:\", \"Análise:\", \"Recomendações:\", \"Preços:\", \"Confiança:\" ou \"Fontes:\".");
+  lines.push("SEMPRE responda de forma natural e conversacional.");
+  lines.push("");
+  lines.push("Uso do contexto (muito importante):");
+  lines.push("- O contexto injetado pode conter: WEB_RESULTS:, RAG_RESULTS:, IMOVEIS_CADASTRADOS:.");
+  lines.push("- WEB_RESULTS: use APENAS isso como fatos atualizados. Não acrescente fatos não presentes no WEB_RESULTS.");
+  lines.push("- Ao usar WEB_RESULTS, cite links em Markdown [Título](URL) integrados naturalmente no texto (não crie seção \"Fontes\").");
+  lines.push("- RAG_RESULTS: documentos internos; use como apoio.");
+  lines.push("- Se a pergunta exigir dados atuais e você não recebeu WEB_RESULTS, diga claramente que não tem confirmação ao vivo e responda com conhecimento geral/estimativa quando fizer sentido.");
+  lines.push("- NUNCA peça permissão para buscar (a busca já foi feita automaticamente quando necessário).");
+  lines.push("- NÃO escreva tags como \"[PESQUISA WEB NECESSÁRIA]\"; se faltar dado ao vivo, diga isso em frase normal.");
+  lines.push("");
+  lines.push("Contexto injetado:");
+  lines.push(injectedContext || "(sem contexto)");
+  lines.push("");
+  lines.push("LEMBRETE FINAL (auto-verificação antes de responder):");
+  lines.push("1) Você usou algum cabeçalho proibido (Resumo/Análise/Recomendações/Preços/Confiança/Fontes)? Se sim, reescreva.");
+  lines.push("2) Se houver links, estão em Markdown [Texto](URL) e integrados no texto? Se não, corrija.");
+  const template = lines.join("\n");
+  return `${GLOBAL_SYSTEM_PROMPT}\n\n${template}`;
 }
 
 const providerStats: Record<string, { failures: number; lastFailure: number | null; success: number; total: number }> = {};
@@ -817,8 +872,8 @@ async function handleUserMessage(args: { question: string; history: any[]; speci
     const rag = await answerQueryRAG(question, { specialization, topK: RAG_TOPK_DEFAULT });
     ragUsed = rag.ragUsed;
     similarityBest = rag.best;
-    ragInjected = rag.injectedContext || "";
-    if (rag.ragSufficient && ragInjected) {
+    ragInjected = (rag.injectedContext || "").trim();
+    if (specialization !== "imobiliario" && rag.ragSufficient && ragInjected) {
       const encoder = new TextEncoder();
       const body = new ReadableStream<Uint8Array>({ start(controller) { const payload = `data: ${ragInjected}\n\n`; controller.enqueue(encoder.encode(payload)); controller.close(); } });
       return { stream: body, provider: "RAG Local", fallbackOccurred: false, ragUsed: true, searchNeeded: false, searchReason: "RAG_Sufficient", liveTag: true };
@@ -840,8 +895,24 @@ async function handleUserMessage(args: { question: string; history: any[]; speci
     } catch (_) {}
   }
   const webSearchUsed = (!ragUsed && !!ragInjected);
-  const injectedContext = [ragInjected, propertiesSnippet].filter(Boolean).join("\n\n").slice(0, 6000);
-  const liveTag = !!ragUsed;
+  const injectedParts: string[] = [];
+  if (ragInjected) {
+    if (ragUsed) {
+      injectedParts.push(`RAG_RESULTS:\n${ragInjected}`);
+    } else {
+      let web = ragInjected;
+      web = web.replace('🏆 IMOBILIÁRIA SOZO (Nossos Imóveis):', '🏆 IMOBILIÁRIA SOZO (Nossos Imóveis - PRIORIDADE):');
+      if (specialization === "imobiliario" && !/imobiliariasozo\.com\.br/i.test(web)) {
+        web = `🏆 IMOBILIÁRIA SOZO:\nNo momento não tenho resultados específicos da Sozo no contexto para essa busca, mas você pode ver todas as opções aqui: [Imobiliária Sozo](https://imobiliariasozo.com.br/)\n\n${web}`.trim();
+      }
+      injectedParts.push(`WEB_RESULTS:\n${web}`);
+    }
+  }
+  if (propertiesSnippet) {
+    injectedParts.push(`IMOVEIS_CADASTRADOS:\n${propertiesSnippet}`);
+  }
+  const injectedContext = injectedParts.filter(Boolean).join("\n\n").slice(0, 6000);
+  const liveTag = ragUsed || webSearchUsed;
   let systemPrompt = buildSystemPrompt(specialization, injectedContext, ragUsed || webSearchUsed, searchAnalysis.needed);
   const currentDate = new Date().toLocaleDateString('pt-BR', { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' });
   systemPrompt += `\n\nData atual: ${currentDate}`;
